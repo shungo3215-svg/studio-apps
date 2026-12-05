@@ -1,0 +1,2133 @@
+<!doctype html>
+<html data-sm-build="9c2a18e・2026-12-05 19:35" data-sm-app="circle-contact" lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio-spec" content="type:一枚もの;features:svg,numeric,color,seed">
+<title>正円接触パターン</title>
+<link rel="stylesheet" href="_ext/000_kit/studio2.css?v=0.8.4">
+<style>
+/* 独自CSSは最小限（006_ツールの規格 §6）。版面をステージの高さいっぱいに収める（136 と同じ）と、⌘Y アウトライン表示だけ。 */
+#bar [hidden]{ display:none!important; }
+#panel .sk-seg{ flex-wrap:wrap; }   /* 選択肢が多い行（グラデーション・向きの変え方）は折り返して隠れないようにする */
+#panel .sk-seg button{ flex:1 1 auto; white-space:nowrap; padding:0 8px; }   /* 「版面いっぱい」などの長い選択肢を折り返さない */
+#board{ width:100%; height:100%; border:0; overflow:visible; }
+#drawing{ display:block; width:100%; height:100%; }
+#drawing.outline circle, #drawing.outline path{ fill:none!important; stroke:#000!important; stroke-width:1px!important; vector-effect:non-scaling-stroke; }
+#drawing.outline .sel-layer circle{ stroke:#0A5CFF!important; stroke-width:2px!important; }
+#drawing.outline .sel-layer .halo{ display:none; }
+#art{ cursor:pointer; }
+
+/* 行ごとの「固定」: ランダムで変えない項目。押された時は塗りつぶして常に分かるようにする */
+.lock{ flex:0 0 auto; height:18px; padding:0 6px; border-radius:var(--r-s); border:1px solid var(--outlineBright); background:transparent; color:var(--muted); font:400 10px/1 var(--font); cursor:pointer; }
+.lock:hover{ background:var(--hovered); border-color:var(--outline); color:var(--onSurface); }
+.lock[aria-pressed="true"]{ background:var(--onSurface); color:var(--surface); border-color:var(--onSurface); }
+.sk-rowhead .sk-numwrap{ margin-left:auto; }
+.sk-rowhead > .lock{ margin-left:var(--sp-xs); }
+#panel .sk-grp > .sk-btn{ margin-bottom:6px; }   /* ボタンの下の行（右端の「固定」）と重ならないよう、ボタンどうしにも間を空ける */
+#panel .sel-grp > .sk-btn{ margin-bottom:0; }
+#panel .random-actions{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-bottom:var(--t-row-gap); }
+#panel .random-actions > .sk-btn{ width:100%; min-width:0; margin-bottom:0; padding:0 var(--sp-xs); }
+#stage{ user-select:none; }
+.sk-checkrow > .lock, .sk-selectrow > .lock{ margin-left:auto; }
+html.studio-mobile .sm-rows .sm-range-row[hidden]{ display:none!important; }   /* スマホ版は値の行の display を強制するため、並べ方で隠す行は hidden で消す */
+.cpop > select[aria-label="パレット"]{ display:block!important; position:absolute; width:1px; height:1px; margin:0; padding:0; border:0; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); opacity:0; pointer-events:none; }   /* 色の小窓のパレット欄: 見える操作は配色の一覧のボタン。元の select は見えない大きさで小窓の中に残す（display:none だと小窓の中身として数えられない） */
+.sk-selectrow > .pl-button{ flex:1 1 0; width:auto; min-width:0; }   /* 配色の行: 配色の一覧のボタンを残り幅に収め、「固定」を行の外へ押し出さない */
+.sk-toggle{ position:relative; }
+.sk-toggle > .lock{ position:absolute; right:0; top:-2px; }
+
+/* 手で直す: 選んだ円の群は、パネルをスクロールしていても見える位置に留める。ボタンは1行に並べる */
+#panel .sel-grp{ position:sticky; top:0; z-index:4; background:var(--surface); display:flex; flex-wrap:wrap; gap:6px; }
+#panel .sel-grp > .sk-grp-ttl{ flex:0 0 100%; }
+#panel .sel-grp > .sk-row, #panel .sel-grp > button:last-child{ flex:0 0 100%; }
+#panel .sel-grp > .sk-btn{ width:auto; flex:1 1 28%; padding:0 var(--sp-xs); }
+
+/* 候補のシート（版面の上に重ねる）。見た目と操作は 136_グリッドパターン と同じ */
+#stage{ position:relative; }
+#cand{ position:absolute; inset:0; z-index:5; display:flex; flex-direction:column; gap:var(--sp-s); padding:var(--sp-m); background:var(--surfaceDim); min-height:0; }
+#cand[hidden]{ display:none; }
+.cand-bar, .cand-foot{ flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-xs) var(--sp-m); }
+.cand-bar .sp{ flex:1; }
+.cand-bar .cand-lab{ font:400 12px/1 var(--font); color:var(--onSurfaceVariant); }
+.cand-bar .sk-seg{ flex:0 1 auto; }
+.cand-bar .sk-seg button{ flex:1 1 auto; white-space:nowrap; padding:0 var(--sp-m); }
+.cand-bar .sk-btn, .cand-foot .sk-btn{ width:auto; min-width:96px; padding:0 var(--sp-m); }
+.cand-foot{ justify-content:flex-end; }
+.cand-wrap{ flex:1 1 0; min-height:0; display:flex; justify-content:center; }
+.cand-grid{ height:100%; max-width:100%; aspect-ratio:2/1; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); gap:var(--sp-s); }
+.cand-card{ user-select:none; position:relative; min-width:0; min-height:0; overflow:hidden; cursor:pointer; border:var(--bd) solid var(--outline); border-radius:var(--r-s); background:var(--surface); }
+.cand-card:hover{ border-color:var(--primary); }
+.cand-card[aria-selected="true"]{ border-color:var(--primary); box-shadow:inset 0 0 0 2px var(--primary); }
+.cand-card > svg{ position:absolute; inset:0; width:100%; height:100%; display:block; pointer-events:none; }   /* クリックの対象は常に枠（見本を描き直しても、ダブルクリックが途切れない） */
+.cand-card .no{ position:absolute; left:7px; top:6px; font:400 10px/1 var(--mono); color:#6F6F6F; pointer-events:none; }
+.cand-card .keep{ position:absolute; right:5px; top:5px; height:24px; padding:0 8px; font-size:11px; background:#fff; color:#000; border-color:#D1D0CD; }
+.cand-card .keep[aria-pressed="true"]{ background:#000; color:#fff; border-color:#000; }
+@media (max-width:1023px){ #cand{ position:relative; inset:auto; height:80vh; } }
+</style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="_ext/000_kit/studio-mobile.css?v=d7fa97f3">
+</head>
+<body>
+
+<header id="bar"></header>
+
+<div id="main">
+  <div id="stage">
+    <div id="board">
+      <svg id="drawing" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="正円接触パターン"></svg>
+    </div>
+    <div id="cand" hidden aria-label="候補">
+      <div class="cand-bar">
+        <span class="cand-lab">変える所</span>
+        <div class="sk-seg" id="candKind" role="group" aria-label="変える所">
+          <button type="button" class="on" data-k="all" aria-pressed="true">全部</button>
+          <button type="button" data-k="same" aria-pressed="false">種類はそのまま</button>
+          <button type="button" data-k="color" aria-pressed="false">色だけ</button>
+        </div>
+        <span class="sp"></span>
+        <button type="button" class="sk-btn" id="candReroll" title="残す以外の候補を作り直す（R）">撒き直す</button>
+        <button type="button" class="sk-btn" id="candClose" title="候補を閉じて版面に戻る（Esc）">閉じる</button>
+      </div>
+      <div class="cand-wrap"><div class="cand-grid" id="candGrid" role="listbox" aria-label="候補の一覧"></div></div>
+      <div class="cand-foot"><button type="button" class="sk-btn primary" id="candApply" disabled title="選んだ候補を版面に入れる（Enter・ダブルクリック）">版面へ</button></div>
+    </div>
+  </div>
+  <aside id="panel" class="studio-panel"></aside>
+</div>
+
+<script src="_ext/000_kit/studio-kit.js?v=0.8.4"></script>
+<script src="_ext/000_kit/svg-in.js?v=0.8.4"></script>
+<script src="_ext/161_配色の一覧/shared/palettes-for-tools.js?v=1"></script>
+<script src="_ext/161_配色の一覧/shared/palette-list.js?v=6"></script>
+<script src="tangent-geom.js?v=0.13.0"></script>
+<script>
+(function () {
+  /* ==========================================================================
+     正円接触パターン — 正円どうしが、円周上で接するように並べる。
+     世界の単位は mm（版面の短辺 = 200 mm）。各円は個別の <circle>。
+     006_ツールの規格 §0「標準の画面」に準拠（上部バー＝Studio.stageBar・キー＝Studio.keys）。
+     ========================================================================== */
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var drawing = document.getElementById('drawing');
+  var TG = window.TangentGeom;   // 並べ方の計算（tangent-geom.js）
+
+  /* --- 出自（§1） -------------------------------------------------------- */
+  var TOOL = 'tangent-circles';
+  var PJ = '102_正円接触パターン';
+  var LAW = '複数の正円を、必ず円周上で他の円と接するように配置する';
+  var TOOL_VERSION = '0.26.0', PARAMS_VERSION = 8;   // 8: 回転グラデの書き出しの既定が 線に沿って（7 以前の 扇 は 線に沿って へ直す）／ 6: 線の太さ・不透明度・重ね方・中に重ねる数・大きさの並び・版面が増えた版。cSeed・align は migrate で無ければ既定を補う ／ 7: 配色の値が台帳の id（前の Sunset・kit:・p2:・p3: などは migrate で台帳の id に直す）
+  var toast = Studio.toast;
+
+  /* --- 色（§0・§5 COLOR-00: 上部バーの色見本。初期色は規定パレットの紺） ------------- */
+  var DEFAULT_COLORS = (Studio.PALETTES && Studio.PALETTES[0] && Studio.PALETTES[0].colors) || [];
+  var colorState = { fill: DEFAULT_COLORS[0] || '#0044CC', stroke: DEFAULT_COLORS[0] || '#0044CC', bg: '#FFFFFF' };
+
+  /* 配色は 161 の台帳（shared/palettes-for-tools.js・palette-list.js）から読む。色の並びをこのファイルに持たない。「単色」は上部バーの塗り・線を使う */
+  var MODES = TG.MODES, FREE_MODES = TG.FREE_MODES;
+  var MODE_LABEL = {
+    chain: 'Chain', orbit: 'Orbit', apollonian: 'Apollonian', cluster: 'Cluster',
+    hex: '六角格子', square: '正方格子', rings: '輪を重ねる', steiner: 'シュタイナーの鎖',
+    gasket: 'アポロニウスのギャスケット', doyle: 'ドイルの螺旋'
+  };
+  var STYLES = ['fill', 'line', 'alt'];
+  var SIZES = ['same', 'int', 'pow2', 'free'];
+  var GSIZES = TG.GSIZES;
+  var FORMS = ['circle', 'ring', 'half', 'quarter', 'rhalf', 'rquarter', 'mix'];
+  var FORM_LABEL = { circle: '円', ring: '円環', half: '半円', quarter: '4分の1円', rhalf: '円環の半円', rquarter: '円環の4分の1円', mix: '混ぜる' };
+  /* 形の仲間分け: 半円の仲間（半円・円環の半円）／4分の1円の仲間／内側をくり抜く仲間（円環・円環の半円・円環の4分の1円） */
+  function isHalfF(f) { return f === 'half' || f === 'rhalf'; }
+  function isQuarterF(f) { return f === 'quarter' || f === 'rquarter'; }
+  function isHoleF(f) { return f === 'ring' || f === 'rhalf' || f === 'rquarter'; }
+  var FVARS = ['same', 'rand90', 'rand45', 'alt'];
+  var GRADS = ['none', 'linear', 'radial', 'conic', 'mix', 'pageL', 'pageR'];
+  var GRAD_LABEL = { none: 'なし', linear: '線形', radial: '円形', conic: '回転', mix: '混ぜる', pageL: '版面全体の線形', pageR: '版面全体の円形' };
+  var GTOS = ['next', 'white', 'clear', 'rand'];
+  var GSHAPES = TG.GSHAPES;
+  var GROTS = TG.GROTS;
+  var TCOLS = TG.TCOLS;
+  var CORDERS = TG.CORDERS;
+  var CORDERS_RAND = ['order', 'rand'];   // 「色だけランダム」「全部ランダム」が選ぶ当て方（位置で決める当て方は手で選ぶ）
+  var CORDER_LABEL = { order: '順番', rand: 'ばらばら', dist: '中心から', lr: '左から右', tb: '上から下', size: '大きさ' };
+  var SWMODES = TG.SWMODES;
+  var BLENDS = TG.BLENDS;
+  var SPOSS = TG.SPOSS;
+  var SPOS_LABEL = { rand: 'ばらばら', 'in': '中心ほど大きい', out: '外ほど大きい', lr: '左から右へ大きく', tb: '上から下へ大きく' };
+  var PAGES = TG.PAGES;
+  var PAGE_LABEL = { auto: '正方形', a4p: 'A4 縦', a4l: 'A4 横', a3p: 'A3 縦', a3l: 'A3 横', free: '自由' };
+  var PAGE_MM = { a4p: [210, 297], a4l: [297, 210], a3p: [297, 420], a3l: [420, 297] };
+  var FFITS = TG.FFITS;
+  var FRESTS = TG.FRESTS;
+  var ALIGNS = TG.ALIGNS;   // 版面いっぱい×隙間マイナスの合わせる所: 四辺／左上／右上／左下／右下（持ち主「４すみ　どこか選べる様に」2026-11-28）
+  var CUTS = ['stack', 'even'];   // 隙間がマイナスで重なる所: 重ねる（後から描いた方が上）／均等に削る（重なる2円の根軸で切り分ける。持ち主 2026-11-29「全て均等に削れないかな」）
+  var FAN_CAP = 12000, fanNote = 0;   // 回転グラデの扇の総数の上限と、最後に知らせた分割の数（同じ知らせを繰り返さない）
+  var CONIC_OUTS = ['wedge', 'stroke'];   // 回転グラデの書き出し: 扇を並べる（既定）／線に沿って（Illustrator で「線に沿ってグラデーションを適用」する1本の太い線。持ち主 2026-11-30「グラデ　円形のやつ　これなんとかイラレにそのまま…持って行く方法ないかな　グラデとして」）
+  var ANCHORS = ['cw', 'ccw', 'center'];   // 均等に削る（正方格子）の基準点: 右回りの端（既定）／左回りの端／マスの中心。半円は平らな辺の端の片方・4分の1円は頂点・円はアンカーポイントをマスの角・辺の真ん中に置く（持ち主 2026-11-30「基準点は　丸だとしたらアンカーポイント　半円としたら両サイドのどちらか　どちらかなのは四角形の位置による　削って行くと1/4円に見えるイメージ」。旧値 edge は cw に読み替える）
+  var ADDED_KEYS = {   // 版 → その版（paramsVersion）で増えた値。旧い書き出しを読む時、無ければ既定値を補う
+    3: ['gsize', 'split', 'form', 'ringW', 'fAng', 'fVar', 'grad', 'gTo', 'gSteps', 'cOrder'],
+    4: ['gap', 'mxC', 'mxR', 'mxH', 'mxQ', 'fFit', 'fRest'],
+    5: ['gStops', 'gShape', 'gBands', 'gRot', 'tCol'],
+    6: ['sw', 'swMode', 'op', 'blend', 'nest', 'sPos', 'page', 'pw', 'ph']
+  };
+  var DRAW_KEYS = ['style', 'pal', 'form', 'mxC', 'mxR', 'mxH', 'mxQ', 'mxRH', 'mxRQ', 'fFit', 'fRest', 'ringW', 'fAng', 'fVar', 'grad', 'gTo', 'gSteps', 'gStops', 'gShape', 'gBands', 'gRot', 'tCol', 'cOrder', 'cSeed', 'sw', 'swMode', 'op', 'blend', 'nest', 'anchor', 'conicOut'];   // 配置（円の位置・大きさ）に効かない値（cut は 均等に削る正方形の時に円の位置を決めるので入れない・v0.19.0）
+  var SYMS = ['none', 'mirror', 'rot', 'dihedral'];
+  var SHAPES = ['circle', 'polygon', 'frame'];
+  var SNAPS = [0, 90, 60, 45, 30];
+
+  /* --- パラメータの既定値（= パネルの初期値）。最初の形（INIT-01）は hex・円・1段・基準の直径40 mm ---- */
+  var DEF = TG.DEF;
+  DEF.cut = 'stack';   // 重なり（このツールだけの値。並べ方の計算には使わない）
+  DEF.anchor = 'cw';   // 基準点（同上）
+  DEF.conicOut = 'stroke';   // 回転グラデの書き出し（同上。書き出しだけに効く）。v0.24.0 から既定は 線に沿って（1つの形＝線1本＋グラデ1個。規格 §2 EXP-GRAD。持ち主 2026-12-04「たくさんのベクタでなるべくグラデを表現したくない　イラレで言う普通のグラデにしたい」）
+  var INIT_SHAPE = { mode: 'hex', shape: 'circle', rings: 1, d0: 40, thin: 0, page: 'auto' };
+  var PKEYS = Object.keys(DEF);
+  var GEO_KEYS = PKEYS.filter(function (k) { return DRAW_KEYS.indexOf(k) < 0; });
+  /* 基準点が効く時: 正方格子 × 隙間マイナス × 均等に削る。この時だけ、どのまとまりも正方形で切り抜く
+     （升目を分けない: 中心 ± ピッチ/2／2倍・4倍: 升目ごとに その円の中心 ± 一辺/2。v0.19.0 で 2倍・4倍も） */
+  function anchorUsed(P) { return P.mode === 'square' && P.gap < 0 && P.cut === 'even'; }
+  /* 均等に削る正方形を 版面にぴったり合わせる時: 正方格子 × 升目を分けない × 外形「版面いっぱい」× 隙間マイナス × 均等に削る */
+  function flushUsed(P) { return anchorUsed(P) && P.gsize === 'same' && P.shape === 'frame'; }
+
+  /* --- 版面（§0・§13 VID-01）。世界の短辺 = 200 mm、座標は左上が原点 ------------------ */
+  var WORLD_SIDE = 200;
+  var W = WORLD_SIDE, H = WORLD_SIDE;
+  var frameBox = { x: 0, y: 0, w: W, h: H, pxW: 1080, pxH: 1080, key: '1:1' };
+  var autoDim = { w: WORLD_SIDE, h: WORLD_SIDE, pxW: 1080, pxH: 1080, key: '1:1' };   // 上部バーの比率から決まる版面（「版面」が 正方形 の時に使う）
+  function setFrame(pxW, pxH, key) {
+    var a = pxW / pxH, w = WORLD_SIDE, h = WORLD_SIDE;
+    if (a < 1) h = WORLD_SIDE / a; else if (a > 1) w = WORLD_SIDE * a;
+    autoDim = { w: +w.toFixed(3), h: +h.toFixed(3), pxW: pxW, pxH: pxH, key: key };
+    applyPage();
+  }
+  /* 版面の大きさ（mm）。正方形（auto）は上部バーの比率、それ以外は決まった大きさ（A4・A3・自由） */
+  function dimsOf(P) {
+    if (P.page === 'free') return [P.pw, P.ph];
+    if (PAGE_MM[P.page]) return PAGE_MM[P.page];
+    return [autoDim.w, autoDim.h];
+  }
+  function applyPage() {
+    var P = { page: values ? values.page : 'auto', pw: values ? Math.round(+values.pw) || 200 : 200, ph: values ? Math.round(+values.ph) || 200 : 200 };
+    var d = dimsOf(P), key = P.page && P.page !== 'auto' && PAGE_LABEL[P.page] ? PAGE_LABEL[P.page] : autoDim.key;
+    W = d[0]; H = d[1];
+    frameBox = { x: 0, y: 0, w: W, h: H, pxW: autoDim.pxW, pxH: autoDim.pxH, key: key };
+    var m = Math.max(W, H) * 0.06;
+    drawing.setAttribute('viewBox', [-m, -m, W + 2 * m, H + 2 * m].join(' '));
+  }
+  function svgEl(tag, attrs) {
+    var e = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+  function fmtMM(v) { return String(+v.toFixed(1)); }
+  function drawFrameGuide() {
+    var f = frameBox, g = svgEl('g', { 'class': 'frame-guide', 'pointer-events': 'none' }); // body.insta-off で自動非表示
+    g.appendChild(svgEl('rect', { x: f.x, y: f.y, width: f.w, height: f.h, fill: 'none', stroke: '#8A8A8A',
+      'stroke-width': 1, 'stroke-dasharray': '4 3', 'vector-effect': 'non-scaling-stroke' }));
+    var y = f.y - Math.max(f.w, f.h) * 0.03, tick = Math.max(f.w, f.h) * 0.012;
+    function line(x1, y1, x2, y2) {
+      g.appendChild(svgEl('line', { x1: x1, y1: y1, x2: x2, y2: y2, stroke: '#8A8A8A', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }));
+    }
+    line(f.x, y, f.x + f.w, y); line(f.x, y - tick, f.x, y + tick); line(f.x + f.w, y - tick, f.x + f.w, y + tick);
+    var t = svgEl('text', { x: f.x + f.w / 2, y: y - tick * 1.3, 'text-anchor': 'middle', 'font-size': Math.max(f.w, f.h) * 0.022,
+      fill: '#6F6F6F', 'font-family': 'ui-monospace, Menlo, monospace', 'font-weight': 600 });
+    t.textContent = f.key + ' · ' + fmtMM(f.w) + ' × ' + fmtMM(f.h) + ' mm';
+    g.appendChild(t);
+    drawing.appendChild(g);
+  }
+
+  /* ==========================================================================
+     幾何（すべて mm）。generate(P) は画面を触らない純関数。
+     ========================================================================== */
+  var TWO_PI = Math.PI * 2;
+
+  /* 並べ方の計算は tangent-geom.js（167 の手順「正円接触」と共通）。ここは版面の大きさを足すだけ */
+  function generate(p) {
+    var P = TG.normParams(p), dm = dimsOf(P), res = TangentGeom.generate(P, dm[0], dm[1]);
+    if (flushUsed(P)) flushSquares(res, P, dm[0], dm[1]);
+    return res;
+  }
+  /* 正方格子の中心の間隔（縦横それぞれ・隣の中心との距離）。1列だけの向きは 反対の向きの間隔（それも無ければ 直径 + 隙間） */
+  function latticePitch(cs, gap) {
+    function step(k) {
+      var v = cs.map(function (c) { return c[k]; }).sort(function (a, b) { return a - b; }), m = Infinity;
+      for (var i = 1; i < v.length; i++) { var d = v[i] - v[i - 1]; if (d > 1e-6 && d < m) m = d; }
+      return m;
+    }
+    var px = step('x'), py = step('y');
+    if (!isFinite(px)) px = isFinite(py) ? py : 2 * (cs.length ? cs[0].r : 0) + gap;
+    if (!isFinite(py)) py = px;
+    return [px, py];
+  }
+  /* 均等に削る正方形を 版面にぴったり合わせる（円の直径は変えない・位置だけ）。
+     四辺: 列の数 nx・行の数 ny はそのまま、円の中心を 版面を nx × ny に等分したマスの中心へ。4すみ: 正方形（ピッチ × ピッチ）の並びをその角へ寄せる。
+     切り抜きの大きさは res.cell（{w, h}）に残す（squareCells が使う）。持ち主 2026-11-30「それ以外をすすめて」 */
+  function flushSquares(res, P, Wf, Hf) {
+    var cs = res.circles.filter(function (c) { return !c.outer; });
+    if (cs.length < 2) return;
+    var pp = latticePitch(cs, P.gap), px = pp[0], py = pp[1];
+    var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    cs.forEach(function (c) { x0 = Math.min(x0, c.x); x1 = Math.max(x1, c.x); y0 = Math.min(y0, c.y); y1 = Math.max(y1, c.y); });
+    if (P.align === 'fit') {
+      var nx = Math.round((x1 - x0) / px) + 1, ny = Math.round((y1 - y0) / py) + 1, cw = Wf / nx, ch = Hf / ny;
+      cs.forEach(function (c) { c.x = (Math.round((c.x - x0) / px) + 0.5) * cw; c.y = (Math.round((c.y - y0) / py) + 0.5) * ch; });
+      res.cell = { w: cw, h: ch };
+    } else {
+      var al = P.align, dx = al === 'tl' || al === 'bl' ? -(x0 - px / 2) : Wf - (x1 + px / 2), dy = al === 'tl' || al === 'tr' ? -(y0 - py / 2) : Hf - (y1 + py / 2);
+      cs.forEach(function (c) { c.x += dx; c.y += dy; });
+      res.cell = { w: px, h: py };
+    }
+  }
+
+  /* ==========================================================================
+     状態・パネル・描画
+     ========================================================================== */
+  var values;                         // Studio.panel の値（下で作る）
+  var rowsByKey = {}, groupEls = [];
+  /* 固定ボタンを付けない行: 混ぜる形の新しい2つ（tests/check_v15.py が、行の文字がラベルだけであることを求める。2026-11-29） */
+  var NO_LOCK = [];   // 固定ボタンを付けない key（今は無し）
+  var resultCache = { key: '', res: null };
+  var lastDoyle = { p: DEF.p, q: DEF.q };
+
+  var cSeedVal = 0;                   // 色の種 cSeed（パネルの値ではない）
+  /* 手で直した所 edits: { "<円の番号>": { del?: true, form?, ci?: 色の番号のずらし, a?: 足す角度 } }。円の番号は res.circles の並び（assign の i）。
+     editsKey は直した時の並びの鍵（並びが変わったら外す）。selected・候補・固定は画面だけの状態（封筒・履歴に入れない） */
+  var editsState = {}, editsKey = '', selected = [], artMap = null, lastAsgOf = {}, selSig = '';
+  var candOpen = false, cands = null, candKind = 'all', candSel = -1, candKeys = null;
+  var LOCK_KEY = 'tangent-circles:locks', locks = [];
+  function uiSet(k, v) {
+    if (k === 'cSeed') { cSeedVal = Math.max(0, Math.min(4294967295, Math.round(+v) || 0)); return; }
+    if (k === 'pal') {   // 値は台帳の id にして入れる（前の値は読み替え）。選択肢と色帯つきの一覧も追わせる
+      var id = palNorm(v);
+      if (id === null) throw new Error('配色の値が不正です');
+      syncPalOptions(id); values.set(k, id); refreshPalButton(); return;
+    }
+    values.set(k, k === 'snap' ? String(v) : v);
+  }
+  function currentParams() {
+    var o = {};
+    PKEYS.forEach(function (k) { o[k] = values[k]; });
+    o.cSeed = cSeedVal;   // 色の種はパネルに出さない（封筒・取り消しには入れる）
+    o.snap = +o.snap || 0; o.center = !!o.center; o.seed = Math.round(+o.seed) || 0;
+    ['split', 'ringW', 'fAng', 'gSteps', 'gap', 'gStops', 'gBands', 'sw', 'op', 'nest', 'pw', 'ph'].forEach(function (k) { o[k] = +o[k]; });
+    o.edits = JSON.parse(JSON.stringify(editsState));
+    return o;
+  }
+  function hasEdits() { return Object.keys(editsState).length > 0; }
+  /* edits の形を確かめて、壊れた所は捨てる（全部壊れていたら {}） */
+  function sanitizeEdits(e) {
+    var out = {};
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return out;
+    Object.keys(e).forEach(function (k) {
+      var s = e[k], o = {};
+      if (!/^\d{1,6}$/.test(k) || !s || typeof s !== 'object') return;
+      if (s.del === true) o.del = true;
+      if (typeof s.form === 'string' && FORMS4.indexOf(s.form) >= 0) o.form = s.form;
+      if (Number.isInteger(s.ci) && s.ci > 0 && s.ci < 2520) o.ci = s.ci;
+      if (typeof s.a === 'number' && isFinite(s.a)) { var a = ((s.a % 360) + 360) % 360; if (a) o.a = a; }
+      if (Object.keys(o).length) out[k] = o;
+    });
+    return out;
+  }
+  /* 並び（GEO の値と版面の大きさ）の鍵。currentResult の鍵と同じ形 */
+  function geoKeyOf(P) { var dm = dimsOf(P); return JSON.stringify([GEO_KEYS.map(function (k) { return P[k]; }), dm[0], dm[1]]); }
+  /* 今のパラメータの結果。同じ入力なら作り直さない。作り直した時だけ fresh = true */
+  function currentResult() {
+    var P = currentParams(), key = JSON.stringify([GEO_KEYS.map(function (k) { return P[k]; }), W, H]);
+    if (resultCache.key === key) return { res: resultCache.res, fresh: false };
+    var res = generate(P);
+    if (res.error === 'doyle') {
+      toast('この組み合わせは作れません', { kind: 'error' });
+      uiSet('p', lastDoyle.p); uiSet('q', lastDoyle.q);
+      P = currentParams();
+      key = JSON.stringify([GEO_KEYS.map(function (k) { return P[k]; }), W, H]);
+      res = generate(P);
+    } else if (P.mode === 'doyle') { lastDoyle = { p: P.p, q: P.q }; }
+    resultCache = { key: key, res: res };
+    return { res: res, fresh: true };
+  }
+
+  /* --- 色（配色の取り出し・補間） ------------------------------------------------------- */
+  function hexNorm(h) {
+    h = String(h == null ? '' : h).trim();
+    if (/^#[0-9a-f]{3}$/i.test(h)) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+    return /^#[0-9a-f]{6}$/i.test(h) ? h.toUpperCase() : null;
+  }
+  function s2l(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  function l2s(v) { v = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; return Math.max(0, Math.min(255, Math.round(v * 255))); }
+  function toLab(hex) {
+    var r = s2l(parseInt(hex.slice(1, 3), 16)), g = s2l(parseInt(hex.slice(3, 5), 16)), b = s2l(parseInt(hex.slice(5, 7), 16));
+    var l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
+        m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+        n = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * n, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * n, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * n];
+  }
+  function fromLab(L, A, B) {
+    var l = Math.pow(L + 0.3963377774 * A + 0.2158037573 * B, 3), m = Math.pow(L - 0.1055613458 * A - 0.0638541728 * B, 3), n = Math.pow(L - 0.0894841775 * A - 1.2914855480 * B, 3);
+    var c = [l2s(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * n), l2s(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * n), l2s(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * n)];
+    return '#' + c.map(function (v) { return (v < 16 ? '0' : '') + v.toString(16); }).join('').toUpperCase();
+  }
+  /* OKLab で 2色の間を補間する（回転グラデの扇の色） */
+  function lerpColor(c0, c1, t) {
+    var h0 = hexNorm(c0), h1 = hexNorm(c1);
+    if (!h0 || !h1) return h0 || c0;
+    var a = toLab(h0), b = toLab(h1);
+    return fromLab(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
+  }
+  /* 配色の選択肢: 単色 → 台帳の一覧に出す配色（台帳の順＝今の配色・第2候補群・追加の配色） */
+  var PL = window.PaletteList, PAL_SCOPE = '102';
+  var PAL_PREFIX = { '今の配色': '今の配色 · ', '第2候補群': '第2候補 · ', '追加の配色': '追加 · ' };
+  function palLabel(p) { return (PAL_PREFIX[p.group] || '') + p.name; }
+  function buildPalOptions() {
+    var opts = [{ value: 'single', label: '単色（塗り・線）' }];
+    PL.groups().forEach(function (g) { g.palettes.forEach(function (p) { opts.push({ value: p.id, label: palLabel(p) }); }); });
+    return opts;
+  }
+  var PAL_OPTIONS = buildPalOptions(), PAL_VALUES = PAL_OPTIONS.map(function (o) { return o.value; });   // ランダム・候補はここ（一覧に出ている組）からだけ選ぶ
+  /* 配色の値（前の Sunset・kit:・p2:・p3:・名前も）を台帳の id に直す。single はそのまま。直せない値は null */
+  function palNorm(v) {
+    if (v === 'single') return 'single';
+    var q = PL.resolve(v, PAL_SCOPE);
+    return q ? q.id : null;
+  }
+  /* 配色の選択肢の文字（一覧から外した配色は 追加 · 名前） */
+  function palLabelOf(pal) {
+    var o = PAL_OPTIONS.filter(function (x) { return x.value === pal; })[0];
+    if (o) return o.label;
+    var q = PL.resolve(pal, PAL_SCOPE);
+    return q ? palLabel(q) : pal;
+  }
+  /* 配色の色の並び。背景と同じ色は除く（0色になる時だけ除かない）。単色は null */
+  function palColors(pal) {
+    if (pal === 'single') return null;
+    var q = PL.resolve(pal, PAL_SCOPE), list = q && q.colors;
+    if (!list || !list.length) return null;
+    var bg = hexNorm(colorState.bg), out = list.filter(function (c) { return hexNorm(c) !== bg; });
+    return out.length ? out : list.slice();
+  }
+  /* 一覧から外した配色の保存物を開いた時だけ、その 1 組を選択肢の最後に足す（別の配色にしたら消す）。色帯つきの一覧（palHandle）も追わせる */
+  var palHandle = null;
+  function palSelectEl() { return rowsByKey.pal && rowsByKey.pal.querySelector('select'); }
+  function syncPalOptions(id) {
+    var sel = palSelectEl(); if (!sel) return;
+    Array.prototype.slice.call(sel.options).forEach(function (o) { if (o.getAttribute('data-extra') && o.value !== id) sel.removeChild(o); });
+    if (id !== 'single' && PAL_VALUES.indexOf(id) < 0 && !Array.prototype.some.call(sel.options, function (o) { return o.value === id; })) {
+      var q = PL.get(id), opt = document.createElement('option');
+      opt.value = id; opt.textContent = q ? palLabel(q) : id; opt.setAttribute('data-extra', '1'); sel.appendChild(opt);
+    }
+  }
+  function refreshPalButton() { if (palHandle) palHandle.refresh(); }
+
+  /* --- 形（足跡の円 c の中に描く形）。座標は小数3桁 --------------------------------------- */
+  function f3(v) { return v.toFixed(3); }
+  /* 書き出しだけを軽くする。数値の値は変えず表記だけを詰め、同じ普通のグラデ定義は1つを共有する。 */
+  function compactSvgNumberText(s) {
+    return String(s).replace(/-?\d+\.\d+/g, function (n) {
+      var out = n.replace(/0+$/, '').replace(/\.$/, '');
+      return out === '-0' ? '0' : out;
+    });
+  }
+  function exportNodeKey(el) {
+    var attrs = Array.prototype.map.call(el.attributes, function (a) { return a.name + '=' + a.value; })
+      .filter(function (s) { return s.indexOf('id=') !== 0; }).sort();
+    var children = Array.prototype.map.call(el.children, exportNodeKey);
+    return el.localName + '[' + attrs.join('|') + '](' + children.join('|') + ')';
+  }
+  function optimizeExportSVG(svg) {
+    var all = [svg].concat(Array.prototype.slice.call(svg.querySelectorAll('*')));
+    all.forEach(function (el) {
+      Array.prototype.slice.call(el.attributes).forEach(function (a) {
+        var next = compactSvgNumberText(a.value);
+        if (next !== a.value) el.setAttributeNS(a.namespaceURI, a.name, next);
+      });
+    });
+    var firstByKey = {}, redirects = {};
+    Array.prototype.slice.call(svg.querySelectorAll('linearGradient, radialGradient')).forEach(function (grad) {
+      var key = exportNodeKey(grad), first = firstByKey[key];
+      if (!first) { firstByKey[key] = grad; return; }
+      redirects[grad.id] = first.id;
+      grad.remove();
+    });
+    var oldIds = Object.keys(redirects);
+    if (oldIds.length) all.forEach(function (el) {
+      Array.prototype.slice.call(el.attributes).forEach(function (a) {
+        var next = a.value;
+        oldIds.forEach(function (oldId) { next = next.split('url(#' + oldId + ')').join('url(#' + redirects[oldId] + ')'); });
+        if (next !== a.value) el.setAttributeNS(a.namespaceURI, a.name, next);
+      });
+    });
+    return svg;
+  }
+  function pt(c, ang, rad) { return f3(c.x + rad * Math.cos(ang)) + ' ' + f3(c.y + rad * Math.sin(ang)); }
+  function circlePath(c, rad) {
+    return 'M' + f3(c.x + rad) + ' ' + f3(c.y) + ' A' + f3(rad) + ' ' + f3(rad) + ' 0 0 1 ' + f3(c.x - rad) + ' ' + f3(c.y) +
+      ' A' + f3(rad) + ' ' + f3(rad) + ' 0 0 1 ' + f3(c.x + rad) + ' ' + f3(c.y) + ' Z';
+  }
+  /* 円環: 外周と内周の円弧2本（evenodd の複合パス）。半円: 円弧＋直径（2点）。4分の1円: 中心を頂点にした扇形（3点） */
+  function formPath(form, c, a, ringFrac, halves) {
+    var r = f3(c.r);
+    if (form === 'ring') return circlePath(c, c.r) + ' ' + circlePath(c, c.r * (1 - ringFrac));
+    if (form === 'half') return 'M' + pt(c, a - Math.PI / 2, c.r) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a + Math.PI / 2, c.r) + ' Z';
+    /* 円環の半円・円環の4分の1円: 半円・4分の1円と同じ向きと外形の、内側を半径 ×(1−円環の太さ) でくり抜いた1つの閉じた path（外の弧→直線→内の弧（逆向き）→閉じる） */
+    if (form === 'rhalf') return sectorPath(c, a - Math.PI / 2, a + Math.PI / 2, c.r * (1 - ringFrac), null, halves);
+    if (form === 'rquarter') return sectorPath(c, a, a + Math.PI / 2, c.r * (1 - ringFrac), null, halves);
+    /* 4分の1円は向き a から +90° まで（向き 0° で直線の辺が水平・垂直になる。参考2 ref_half_quarter_grad_261127.png と同じ）。線形グラデは a の向き＝一方の辺に沿う */
+    return 'M' + f3(c.x) + ' ' + f3(c.y) + ' L' + pt(c, a, c.r) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a + Math.PI / 2, c.r) + ' Z';
+  }
+  /* 扇1枚（a0〜a1）。rIn > 0 なら円環の一部 */
+  function sectorPath(c, a0, a1, rIn, apex, halves) {
+    var r = f3(c.r);
+    if (rIn > 0) {
+      var ri = f3(rIn);
+      if (halves) {   // 弧を半分ずつ2本に分けて書く（残りの形の中に入れる時。形そのものの path と区別でき、180°の弧の向きも曖昧にならない）
+        var am = (a0 + a1) / 2;
+        return 'M' + pt(c, a0, c.r) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, am, c.r) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a1, c.r) + ' L' + pt(c, a1, rIn) +
+          ' A' + ri + ' ' + ri + ' 0 0 0 ' + pt(c, am, rIn) + ' A' + ri + ' ' + ri + ' 0 0 0 ' + pt(c, a0, rIn) + ' Z';
+      }
+      return 'M' + pt(c, a0, c.r) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a1, c.r) + ' L' + pt(c, a1, rIn) + ' A' + ri + ' ' + ri + ' 0 0 0 ' + pt(c, a0, rIn) + ' Z';
+    }
+    return 'M' + (apex ? f3(apex.x) + ' ' + f3(apex.y) : f3(c.x) + ' ' + f3(c.y)) + ' L' + pt(c, a0, c.r) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a1, c.r) + ' Z';
+  }
+  /* 色の並び list（{c, op} の配列）の t（0〜1）の位置の色。OKLab で補間（stop の位置ちょうどなら補間しない） */
+  function sampleList(list, t) {
+    var n = list.length, x = Math.max(0, Math.min(1, t)) * (n - 1), i = Math.min(Math.floor(x + 1e-9), n - 2), f = x - i;
+    if (f < 1e-9) return list[i];
+    if (f > 1 - 1e-9) return list[i + 1];
+    return { c: lerpColor(list[i].c, list[i + 1].c, f), op: list[i].op + (list[i + 1].op - list[i].op) * f };
+  }
+  /* 1つの形のグラデが通る n 色。配色 seq の ci から順に n 色（終わりの色: next＝そのまま・white＝最後だけ白・clear＝最後は1つ前の色で透明） */
+  function colorList(seq, ci, n, to) {
+    var L = [], j;
+    for (j = 0; j < n; j++) L.push({ c: seq[(ci + j) % seq.length], op: 1 });
+    if (to === 'white') L[n - 1] = { c: '#FFFFFF', op: 1 };
+    else if (to === 'clear') L[n - 1] = { c: L[n - 2].c, op: 0 };
+    return L;
+  }
+  /* なめらかな変わり方: 色の並び list（{c, op}）を OKLab の一様 Catmull-Rom 曲線でつなぐ（曲線は色を通る・両端の外側の制御点は反射）。
+     t（0〜1）の位置の {c, op}。透明度は色どうしの間を直線で。色が hex でない（なし）時は今までの補間 */
+  function curveAt(list, t) {
+    var n = list.length, x = Math.max(0, Math.min(1, t)) * (n - 1), i = Math.min(Math.floor(x + 1e-9), n - 2), f = x - i;
+    if (f < 1e-9) return list[i];
+    if (f > 1 - 1e-9) return list[i + 1];
+    var lab = list.lab;
+    if (!lab) {
+      var hx = list.map(function (e) { return hexNorm(e.c); });
+      lab = list.lab = hx.some(function (h) { return !h; }) ? 'x' : hx.map(toLab);
+    }
+    if (lab === 'x') return sampleList(list, t);
+    var p1 = lab[i], p2 = lab[i + 1], q = [0, 0, 0];
+    var p0 = i > 0 ? lab[i - 1] : p1.map(function (v, k) { return 2 * v - p2[k]; });
+    var p3 = i + 2 < n ? lab[i + 2] : p2.map(function (v, k) { return 2 * v - p1[k]; });
+    var f2 = f * f, f3_ = f2 * f;
+    for (var k = 0; k < 3; k++) {
+      q[k] = 0.5 * (2 * p1[k] + (-p0[k] + p2[k]) * f + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * f3_);
+    }
+    return { c: fromLab(q[0], q[1], q[2]), op: list[i].op + (list[i + 1].op - list[i].op) * f };
+  }
+  /* なめらかなグラデの stop: 色の間を 8 分割した 8(色の数−1)+1 個。stop 8k がちょうど k 番目の色 */
+  function smoothStops(list) {
+    var M = 8 * (list.length - 1), out = [];
+    for (var j = 0; j <= M; j++) out.push(j % 8 === 0 ? list[j / 8] : curveAt(list, j / M));
+    return out;
+  }
+  /* 回転グラデ: SVG にも Illustrator にも無いので、扇を nSect 枚並べる（なめらか＝gSteps 枚・段々＝段の数だけ 1段1枚1色）。
+     colorOf(k) は k 枚目の {c, op}。扇どうしの隙間が白く見えないよう少し重ねる（重なりは同じ形の中だけ）。
+     gr（ラジアン）は継ぎ目の向き: 円・円環は扇の始まりをその分だけ回し、半円・4分の1円は色の並びをその分だけずらす */
+  function conicGroup(c, form, a, ringFrac, nSect, colorOf, gr, clear, lift) {
+    var g = svgEl('g', { 'data-conic': '1' }), a0, span;
+    if (isHalfF(form)) { a0 = a - Math.PI / 2; span = Math.PI; }
+    else if (isQuarterF(form)) { a0 = a; span = Math.PI / 2; }
+    else { a0 = a + gr; span = TWO_PI; }
+    var full = span >= TWO_PI - 1e-9, rIn = isHoleF(form) ? c.r * (1 - ringFrac) : 0;
+    var shiftN = full ? 0 : Math.round((((gr / TWO_PI) % 1) + 1) % 1 * nSect) % nSect;
+    /* 重ねる幅: 次の扇が上に載るので見た目は変わらない。画面で隙間の線が出ない幅（最大1°・扇1枚の半分まで）。透明へ抜ける時は重なりが濃く見えるので 0.15° */
+    var ov = (clear ? 0.15 : Math.max(0.15, Math.min(1, span / nSect * 180 / Math.PI * 0.5))) * Math.PI / 180;
+    for (var k = 0; k < nSect; k++) {
+      var s0 = a0 + span * k / nSect, s1 = a0 + span * (k + 1) / nSect, apex = null;
+      /* なめらかな円は、扇の先を 半径×2% だけ扇の向き（二等分線）の反対側へずらして先どうしを重ねる（中心に背景の白い点が出ない） */
+      if (lift) { var mid = (s0 + s1) / 2; apex = { x: c.x - 0.02 * c.r * Math.cos(mid), y: c.y - 0.02 * c.r * Math.sin(mid) }; }
+      if (k < nSect - 1 || full) s1 += ov;
+      var col = colorOf(((k - shiftN) % nSect + nSect) % nSect), el = svgEl('path', { d: sectorPath(c, s0, s1, rIn, apex), fill: col.c });
+      if (clear || col.op < 1 - 1e-9) el.setAttribute('fill-opacity', f3(col.op));
+      g.appendChild(el);
+    }
+    return g;
+  }
+  var FORMS4 = TG.FORMS4;
+
+  /* 升目いっぱい: 足跡の円 c の外接正方形（一辺 2r・向き a に合わせて回す）を使い切る形の幾何（円弧の中心と半径）。
+     4分の1円は頂点を正方形の角に置き半径 2r、半円は直線の辺を a と反対側の辺に置き半径 r。円・円環と「円の中」は c のまま */
+  function shapeGeom(form, c, a, fit, h) {
+    if (fit !== 'cell') return c;
+    /* h（{x, y, s}）があれば基準点（右回り・左回りの端）: 升目の代わりに 切り抜きの正方形（中心 ± h）に形を置く。半径はそのまま（はみ出した弧の外側だけが切れる）。
+       4分の1円: 頂点 ＝ 中心 − h(u(a) + u(a+90°))（マスの角）／半円: 平らな辺は u(a) の反対側の辺の上で、端の片方 E ＝ 中心 − h·u(a) − s·h·v（マスの角）・真ん中 F ＝ E + s·r·v（v ＝ u(a+90°)、s ＝ +1 右回り・−1 左回り）／
+       円・円環: アンカーポイント（中心 − r·u(a)）をマスの辺の真ん中 中心 − h·u(a) に置く。h が無ければ h ＝ r（升目いっぱい） */
+    var hx = h ? h.x : c.r, hy = h ? h.y : c.r, s = h ? h.s : 1, ux = Math.cos(a), uy = Math.sin(a), vx = Math.cos(a + Math.PI / 2), vy = Math.sin(a + Math.PI / 2);
+    if (isQuarterF(form)) return { x: c.x - hx * (ux + vx), y: c.y - hy * (uy + vy), r: 2 * c.r };
+    if (isHalfF(form)) return { x: c.x - hx * (ux + s * vx) + s * c.r * vx, y: c.y - hy * (uy + s * vy) + s * c.r * vy, r: c.r };
+    return { x: c.x + (c.r - hx) * ux, y: c.y + (c.r - hy) * uy, r: c.r };
+  }
+  /* 残りの1枚（形の裏に敷く）。円の中: 円から形を引いた部分。升目いっぱい: 外接正方形から形を引いた部分。無ければ null */
+  function restElement(form, c, gm, a, fit, ringFrac, h) {
+    var r = f3(c.r), d, el;
+    if (fit !== 'cell') {
+      if (form === 'half') d = formPath('half', c, a + Math.PI);
+      else if (form === 'rhalf' || form === 'rquarter') {   // 足跡の円 − 形（1つの path・evenodd）
+        d = circlePath(c, c.r) + ' ' + formPath(form, c, a, ringFrac, true);
+        el = svgEl('path', { d: d }); el.setAttribute('fill-rule', 'evenodd');
+        return el;
+      }
+      else if (form === 'quarter') d = 'M' + f3(c.x) + ' ' + f3(c.y) + ' L' + pt(c, a + Math.PI / 2, c.r) + ' A' + r + ' ' + r + ' 0 1 1 ' + pt(c, a, c.r) + ' Z';
+      else if (form === 'ring') return svgEl('circle', { cx: c.x.toFixed(3), cy: c.y.toFixed(3), r: (c.r * (1 - ringFrac)).toFixed(3) });
+      else return null;
+      return svgEl('path', { d: d });
+    }
+    var ux = Math.cos(a), uy = Math.sin(a), vx = -uy, vy = ux, k = c.r;
+    function corner(su, sv) { return f3(c.x + k * (su * ux + sv * vx)) + ' ' + f3(c.y + k * (su * uy + sv * vy)); }
+    d = 'M' + corner(-1, -1) + ' L' + corner(1, -1) + ' L' + corner(1, 1) + ' L' + corner(-1, 1) + ' Z';
+    if (h) {   // 基準点（右回り・左回りの端）: 切り抜きの正方形（中心 ± h）から形を引く
+      var X0 = f3(c.x - h.x), X1 = f3(c.x + h.x), Y0 = f3(c.y - h.y), Y1 = f3(c.y + h.y);
+      d = 'M' + X0 + ' ' + Y0 + ' L' + X1 + ' ' + Y0 + ' L' + X1 + ' ' + Y1 + ' L' + X0 + ' ' + Y1 + ' Z';
+    }
+    if (form === 'circle') d += ' ' + circlePath(gm, gm.r);
+    else if (form === 'ring') d += ' ' + circlePath(gm, gm.r) + ' ' + circlePath(gm, gm.r * (1 - ringFrac));
+    else d += ' ' + formPath(form, gm, a, ringFrac, true);
+    el = svgEl('path', { d: d });
+    el.setAttribute('fill-rule', 'evenodd');
+    return el;
+  }
+
+  /* 正方格子 × 隙間マイナス × 均等に削る: どのまとまりも（端も）中心 ± ピッチ/2 の正方形で切り抜く。ピッチは隣の中心との距離（縦横それぞれ。合わせる所 四辺で縦横が違う時はそれぞれ）。
+     返す値 { cells: 円の番号 → 点の並び, h: {x, y}（ピッチ/2） }。入れ物の円は数えない */
+  function squareCells(res, P) {
+    var cs = [], out = {};
+    res.circles.forEach(function (c, i) { if (!c.outer) cs.push({ c: c, i: i }); });
+    var pp = res.cell ? [res.cell.w, res.cell.h] : latticePitch(cs.map(function (o) { return o.c; }), P.gap), px = pp[0], py = pp[1];
+    var h = { x: px / 2, y: py / 2 };
+    cs.forEach(function (o) { out[o.i] = [[o.c.x - h.x, o.c.y - h.y], [o.c.x + h.x, o.c.y - h.y], [o.c.x + h.x, o.c.y + h.y], [o.c.x - h.x, o.c.y + h.y]]; });
+    return { cells: out, h: h };
+  }
+  /* 隙間マイナスの「均等に削る」: 足跡の円ごとの切り分けの多角形（凸）。そのまとまりが描く範囲を含む四角から始め、重なる相手の円（中心の距離 < 半径の和）ごとに
+     2円の根軸（中心を結ぶ線上の t = (d²+r₁²−r₂²)/(2d²) の点を通る垂線）で切って、自分の中心の側を残す。入れ物の円（outer）は相手にしない。返す値は 円の番号 → 点の並び [[x, y], …] */
+  function evenCells(res, margin) {
+    var inner = [], out = {};
+    res.circles.forEach(function (c, i) { if (!c.outer) inner.push({ c: c, i: i }); });
+    var rMax = 0;
+    inner.forEach(function (o) { if (o.c.r > rMax) rMax = o.c.r; });
+    var byX = inner.slice().sort(function (a, b) { return a.c.x - b.c.x; });
+    function half(poly, mx, my, nx, ny) {   // (p − m)·n ≤ 0 の側を残す（凸多角形の半平面での切り取り）
+      var o = [], n = poly.length, i;
+      for (i = 0; i < n; i++) {
+        var a = poly[i], b = poly[(i + 1) % n], da = (a[0] - mx) * nx + (a[1] - my) * ny, db = (b[0] - mx) * nx + (b[1] - my) * ny;
+        if (da <= 0) o.push(a);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) { var u = da / (da - db); o.push([a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]); }
+      }
+      return o;
+    }
+    function tidy(poly) {   // 重なった点・一直線上の点を除く（書き出しの丸めで凸が崩れないように）
+      var o = poly.slice(), ch = true, i;
+      while (ch && o.length > 3) {
+        ch = false;
+        for (i = 0; i < o.length; i++) {
+          var a = o[(i + o.length - 1) % o.length], b = o[i], c = o[(i + 1) % o.length];
+          var l = Math.hypot(c[0] - a[0], c[1] - a[1]), cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6 || l < 1e-9 || Math.abs(cr) / Math.max(l, 1e-9) < 1e-6) { o.splice(i, 1); ch = true; break; }
+        }
+      }
+      return o;
+    }
+    inner.forEach(function (A) {
+      var c = A.c, R = 2 * c.r + margin, poly = [[c.x - R, c.y - R], [c.x + R, c.y - R], [c.x + R, c.y + R], [c.x - R, c.y + R]];
+      var lo = 0, hi = byX.length, mid, reach = 3 * R + 2 * rMax;
+      while (lo < hi) { mid = (lo + hi) >> 1; if (byX[mid].c.x < c.x - reach) lo = mid + 1; else hi = mid; }
+      for (var k = lo; k < byX.length && byX[k].c.x <= c.x + reach; k++) {
+        var B = byX[k]; if (B === A) continue;
+        var dx = B.c.x - c.x, dy = B.c.y - c.y, d = Math.hypot(dx, dy);
+        if (d < 1e-9) continue;
+        var t = (d * d + c.r * c.r - B.c.r * B.c.r) / (2 * d * d);
+        /* 重なる相手（d < 半径の和）は必ず切る。重ならない相手も、根軸が四角の内に入る時は同じ根軸で切る（2円の間の隙間を通るので描く形は削れない。まとまりの中心が相手の多角形に入らないように） */
+        if (d >= c.r + B.c.r && t * d > R * 1.4143 + 1e-6) continue;
+        var mx = c.x + t * dx, my = c.y + t * dy, nx = dx / d, ny = dy / d;
+        var side = (c.x - mx) * nx + (c.y - my) * ny;   // 自分の中心がある側（根軸が中心の真上に来る時は切らない）
+        if (Math.abs(side) < 1e-9) continue;
+        var cut = side < 0 ? half(poly, mx, my, nx, ny) : half(poly, mx, my, -nx, -ny);
+        if (cut.length >= 3) poly = cut;
+      }
+      out[A.i] = tidy(poly);
+    });
+    return out;
+  }
+
+  /* 描画（円は個別の <circle> のまま＝Illustrator で個別オブジェクトとして開ける）。大きい円を後ろへ */
+  /* Pov: 今の設定でなく、この設定で描く（候補の見本）。idp: グラデの id の前置き（見本どうし・版面と id が重ならないように。既定は空＝書き出しは今まで通り） */
+  function buildArt(res, withId, Pov, idp, asLine) {
+    var g = svgEl('g', withId === false ? {} : { id: 'art' }), defs = svgEl('defs', {}), gradN = 0, idq = idp || '';
+    var P = Pov || currentParams(), pal = palColors(P.pal), ringFrac = P.ringW / 100;
+    var map = withId !== false && !Pov ? new WeakMap() : null;   // 版面の図形 → 円の番号（クリックで円を選ぶため。書き出しには入れない）
+    /* 向き・色の番号・形・グラデの種類は tangent-geom.js の assign が決める（167 の手順と同じ計算） */
+    var asg = TangentGeom.assign(res, P, pal ? pal.length : 0, W, H), asgOf = {}, edits = P.edits || {};
+    asg.forEach(function (x) { asgOf[x.i] = x; });
+    var items = [];
+    res.circles.forEach(function (c, idx) { items.push({ c: c, idx: idx }); });
+    var sorted = items.sort(function (a, b) { return b.c.r - a.c.r; });
+    var fitEff = P.fRest === 'turn' ? 'inside' : P.fFit;   // 回した形で埋める時は、形の大きさを使わず常に円の中
+    /* 1つの形のグラデ。list は通る色（{c, op}）の並び。bands > 0 なら段々（段 j の色の stop を j/bands と (j+1)/bands の2つ） */
+    function addGrad(kind, c, form, a, list, bands, shift) {
+      var id = 'cg' + idq + (++gradN), el;
+      if (kind === 'linear') {
+        var ux = Math.cos(a), uy = Math.sin(a), back = isHalfF(form) || isQuarterF(form) ? 0 : -c.r;
+        el = svgEl('linearGradient', { id: id, gradientUnits: 'userSpaceOnUse',
+          x1: f3(c.x + back * ux), y1: f3(c.y + back * uy), x2: f3(c.x + c.r * ux), y2: f3(c.y + c.r * uy) });
+      } else {
+        el = svgEl('radialGradient', { id: id, gradientUnits: 'userSpaceOnUse', cx: f3(c.x), cy: f3(c.y), r: f3(c.r), fx: f3(c.x), fy: f3(c.y) });
+      }
+      var off0 = kind === 'radial' && isHoleF(form) ? 1 - ringFrac : 0, stops = [];
+      function pos(u) { return off0 + (1 - off0) * u; }
+      if (bands > 0) {
+        for (var j = 0; j < bands; j++) {
+          var col = sampleList(list, bands > 1 ? j / (bands - 1) : 0);
+          stops.push([pos(j / bands), col], [pos((j + 1) / bands), col]);
+        }
+      } else {
+        var ss = smoothStops(list), M = ss.length - 1;
+        ss.forEach(function (col, j) { stops.push([pos(j / M), col]); });
+      }
+      if (shift > 1e-9 && shift < 1 - 1e-9) stops = shiftStops(stops, shift);
+      stops.forEach(function (sp, k) {
+        var stop = svgEl('stop', { offset: k === stops.length - 1 ? '1' : f3(sp[0]), 'stop-color': sp[1].c });
+        if (sp[1].op < 1 - 1e-9) stop.setAttribute('stop-opacity', String(+sp[1].op.toFixed(3)));
+        el.appendChild(stop);
+      });
+      defs.appendChild(el);
+      return 'url(#' + id + ')';
+    }
+    /* 色の並びを 1周のうち s（0〜1）だけ先へずらした stop（半円・4分の1円の回転グラデの継ぎ目。はみ出した所は反対の端へ回り込む）。
+       stops は [位置, {c, op}] の並び（同じ位置が2つ続くと段）。つなぎ目の色は stop の間を直線で補った値 */
+    function shiftStops(stops, s) {
+      var E = 1e-9;
+      function mix(a, b, t) { return t < E ? a : t > 1 - E ? b : { c: lerpColor(a.c, b.c, t), op: a.op + (b.op - a.op) * t }; }
+      function valAt(p, right) {
+        var j = 0;
+        if (right) { while (j < stops.length && stops[j][0] <= p + E) j++; if (j >= stops.length) return stops[stops.length - 1][1]; if (j === 0) return stops[0][1]; }
+        else { while (j < stops.length && stops[j][0] < p - E) j++; if (j >= stops.length) return stops[stops.length - 1][1]; if (j === 0) return stops[0][1]; }
+        var d = stops[j][0] - stops[j - 1][0];
+        return d < E ? stops[j][1] : mix(stops[j - 1][1], stops[j][1], (p - stops[j - 1][0]) / d);
+      }
+      var out = [[0, valAt(1 - s, true)]];
+      stops.forEach(function (sp) { if (sp[0] > 1 - s + E) out.push([sp[0] + s - 1, sp[1]]); });
+      out.push([s, valAt(1, false)], [s, valAt(0, true)]);
+      stops.forEach(function (sp) { if (sp[0] > E && sp[0] < 1 - s - E) out.push([sp[0] + s, sp[1]]); });
+      out.push([1, valAt(1 - s, false)]);
+      return out;
+    }
+    /* 回転グラデを Illustrator 用に1本の線で書く（書き出しだけ）。形の幅の真ん中の半径の円弧を、形の幅の太さの線にして、線形グラデを stroke に付ける。
+       Illustrator で「線に沿ってグラデーションを適用」にすると回転グラデになる。始点・回り方は扇と同じ（継ぎ目から増える角度の向き） */
+    function conicLine(c, form, a, ringFrac, nSect, list, step, gr) {
+      var half = isHalfF(form), quarter = isQuarterF(form), hole = isHoleF(form), a0, span;
+      if (half) { a0 = a - Math.PI / 2; span = Math.PI; }
+      else if (quarter) { a0 = a; span = Math.PI / 2; }
+      else { a0 = a + gr; span = TWO_PI; }
+      var full = !half && !quarter, rm = hole ? c.r * (1 - ringFrac / 2) : c.r / 2, sw = hole ? c.r * ringFrac : c.r, r = f3(rm), d;
+      if (full) d = 'M' + pt(c, a0, rm) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a0 + Math.PI, rm) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a0, rm) + ' Z';
+      else d = 'M' + pt(c, a0, rm) + ' A' + r + ' ' + r + ' 0 0 1 ' + pt(c, a0 + span, rm);
+      var shiftN = full ? 0 : Math.round((((gr / TWO_PI) % 1) + 1) % 1 * nSect) % nSect;   // 扇の並びと同じだけ色をずらす
+      var paint = addGrad('linear', c, 'circle', 0, list, step ? P.gBands : 0, shiftN / nSect);
+      return svgEl('path', { d: d, fill: 'none', stroke: paint, 'stroke-width': f3(sw) });
+    }
+    /* 版面全体で1本のグラデ（どの形も同じ id を参照する＝窓のように一部を見せる）。色は配色の全部を等間隔（単色は 塗り→線→白） */
+    var pageId = null;
+    function pagePaint() {
+      if (pageId) return 'url(#' + pageId + ')';
+      pageId = 'cgp' + idq;
+      var cx = W / 2, cy = H / 2, el, cols = pal && pal.length ? pal.slice() : [colorState.fill, colorState.stroke, '#FFFFFF'];
+      if (cols.length < 2) cols.push(cols[0]);
+      if (P.grad === 'pageL') {
+        var a = P.fAng * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), L = (W * Math.abs(ux) + H * Math.abs(uy)) / 2;
+        el = svgEl('linearGradient', { id: pageId, gradientUnits: 'userSpaceOnUse',
+          x1: f3(cx - L * ux), y1: f3(cy - L * uy), x2: f3(cx + L * ux), y2: f3(cy + L * uy) });
+      } else {
+        el = svgEl('radialGradient', { id: pageId, gradientUnits: 'userSpaceOnUse', cx: f3(cx), cy: f3(cy), r: f3(Math.hypot(W / 2, H / 2)), fx: f3(cx), fy: f3(cy) });
+      }
+      var pst = smoothStops(cols.map(function (col) { return { c: col, op: 1 }; })), pM = pst.length - 1;
+      pst.forEach(function (sp, j) { el.appendChild(svgEl('stop', { offset: j === pM ? '1' : f3(j / pM), 'stop-color': sp.c })); });
+      defs.appendChild(el);
+      return 'url(#' + pageId + ')';
+    }
+    /* 線の太さ: 同じ（sw）か、大きさに合わせる（sw × その円の直径 ÷ 一番大きい円の直径。入れ物の円は数えない）。入れ物の線は sw のまま */
+    var rMax = 0;
+    res.circles.forEach(function (c) { if (!c.outer && c.r > rMax) rMax = c.r; });
+    function swOf(c) { return String(+Math.max(0.001, P.swMode === 'rel' && rMax > 0 ? P.sw * c.r / rMax : P.sw).toFixed(3)); }
+    /* 単色で中に重ねる時の色の並び: 塗り・線・白から、続けて同じ色になる所を除く */
+    function dedupSeq(seq) {
+      var out = [];
+      seq.forEach(function (col) { if (!out.length || hexNorm(out[out.length - 1]) !== hexNorm(col)) out.push(col); });
+      while (out.length > 1 && hexNorm(out[out.length - 1]) === hexNorm(out[0])) out.pop();
+      return out;
+    }
+    var opOn = P.op < 100 || P.blend === 'multiply';
+    /* 回転グラデの扇の上限（v0.21.0）: 画面と書き出しの扇の総数が FAN_CAP を超える時は、1つの形あたりの分割の数だけを減らして描く（パネルの「分割の数」の値は変えない）。
+       書き出しを「線に沿って」にする時は 形1つが線1本なので減らさない */
+    var fanN = P.gSteps;
+    if ((P.grad === 'conic' || P.grad === 'mix') && P.gShape !== 'step' && !asLine) {
+      var fanPieces = 0;
+      res.circles.forEach(function (c0, i0) {
+        if (c0.outer) return;
+        var in0 = asgOf[i0], ed0 = edits[i0];
+        if (!in0 || (ed0 && ed0.del) || in0.kind !== 'conic') return;
+        var f0 = (ed0 && ed0.form) || in0.form;
+        fanPieces += (P.fRest === 'turn' && (isHalfF(f0) || isQuarterF(f0)) ? (isQuarterF(f0) ? 4 : 2) : 1) * P.nest;
+      });
+      if (fanPieces * P.gSteps > FAN_CAP) {
+        fanN = Math.max(12, Math.min(P.gSteps, Math.floor(FAN_CAP / fanPieces)));
+        if (withId !== false && !Pov && fanNote !== fanN) { fanNote = fanN; toast('回転グラデの分割を ' + fanN + ' に減らしました（扇が多すぎるため）'); }
+      } else if (withId !== false && !Pov) fanNote = 0;
+    } else if (withId !== false && !Pov) fanNote = 0;
+    var cells = null, clipN = 0, hEdge = null, hMap = null, sgn = P.anchor === 'ccw' ? -1 : 1;   // 均等に削る（隙間がマイナスの時だけ）。hEdge: 基準点が 右回り・左回りの端 の時の {ピッチ/2, s}／hMap: 2倍・4倍は 円の番号 → {一辺/2, s}
+    if (P.cut === 'even' && P.gap < 0) {
+      if (anchorUsed(P) && P.gsize === 'pow2') {   // 2倍・4倍: 升目ごとの正方形（その円の中心 ± (直径＋隙間)/2）
+        cells = {}; hMap = {};
+        res.circles.forEach(function (c, i) {
+          if (c.outer) return;
+          var hh = (2 * c.r + P.gap) / 2;
+          cells[i] = [[c.x - hh, c.y - hh], [c.x + hh, c.y - hh], [c.x + hh, c.y + hh], [c.x - hh, c.y + hh]];
+          if (P.anchor !== 'center') hMap[i] = { x: hh, y: hh, s: sgn };
+        });
+      }
+      else if (anchorUsed(P)) { var sq = squareCells(res, P); cells = sq.cells; if (P.anchor !== 'center') hEdge = { x: sq.h.x, y: sq.h.y, s: sgn }; }
+      else cells = evenCells(res, Math.max(P.sw, 0));
+    }
+    sorted.forEach(function (it) {
+      var c = it.c;
+      if (c.outer) {
+        var oe = svgEl('circle', { cx: c.x.toFixed(3), cy: c.y.toFixed(3), r: c.r.toFixed(3) });
+        oe.setAttribute('fill', 'none'); oe.setAttribute('stroke', colorState.stroke); oe.setAttribute('stroke-width', String(P.sw));
+        g.appendChild(oe);
+        return;
+      }
+      var info = asgOf[it.idx], ed = edits[it.idx];
+      if (ed && ed.del) return;   // 手で消した円
+      var form = (ed && ed.form) || info.form, a = (info.a + ((ed && ed.a) || 0)) * Math.PI / 180, kind = info.kind;
+      var outline = P.style === 'line' || (P.style === 'alt' && info.ki % 2 === 0), sw = swOf(c);
+      /* 色の並び: 配色。単色は 塗り→線→白（線で描く時は 線→塗り→白）の繰り返し */
+      var seq0 = pal || (outline ? [colorState.stroke, colorState.fill, '#FFFFFF'] : [colorState.fill, colorState.stroke, '#FFFFFF']);
+      var seq = !pal && P.nest >= 2 ? dedupSeq(seq0) : seq0, ci = info.ci + ((ed && ed.ci) || 0);
+      var base = seq[ci % seq.length], hC = hMap ? hMap[it.idx] : hEdge, gm = shapeGeom(form, c, a, fitEff, hC), parts = [];
+      /* 残り: 形の裏に単色（次の色）で敷く（中に重ねる時は一番外の形に対して1枚） */
+      if (P.fRest === 'next') {
+        var rc = seq[(ci + 1) % seq.length];
+        if (hexNorm(rc) === hexNorm(base)) rc = '#FFFFFF';
+        var rest = restElement(form, c, gm, a, fitEff, ringFrac, hC);
+        if (rest) {
+          if (outline) { rest.setAttribute('fill', 'none'); rest.setAttribute('stroke', rc); rest.setAttribute('stroke-width', sw); }
+          else rest.setAttribute('fill', rc);
+          parts.push(rest);
+        }
+      }
+      /* 回した形で埋める: 4分の1円は向きを 90° ずつ回した 4枚、半円は 180° 回した 2枚（足跡の円の中に収まる）。それ以外は1枚 */
+      var turn = P.fRest === 'turn' && (isHalfF(form) || isQuarterF(form));
+      /* 中に重ねる: 形の円（gm）の半径を (k−i)/k 倍にした同じ形を、外から内へ。色は配色の次の色へ1つずつ */
+      for (var lv = 0; lv < P.nest; lv++) {
+        var sc = (P.nest - lv) / P.nest;
+        var cL = lv === 0 ? c : { x: c.x, y: c.y, r: c.r * sc }, gL = lv === 0 ? gm : { x: gm.x, y: gm.y, r: gm.r * sc }, ciL = ci + lv, pieces = [];
+        if (turn) for (var pk = 0; pk < (isQuarterF(form) ? 4 : 2); pk++) pieces.push({ k: pk, a: a + pk * (isQuarterF(form) ? Math.PI / 2 : Math.PI) });
+        else pieces.push({ k: 0, a: a });
+        pieces.forEach(function (pc) {
+          var ciP = ciL + (turn && P.tCol === 'next' ? pc.k : 0), baseP = seq[ciP % seq.length], gAng = pc.a + info.gr[turn ? pc.k : 0], list = null;
+          if (kind === 'linear' || kind === 'radial' || kind === 'conic') list = colorList(seq, ciP, P.gStops, info.to);
+          var step = P.gShape === 'step';
+          if (kind === 'conic') {   // 線＋回転は塗りと同じ扱い
+            var nS = step ? P.gBands : fanN;
+            if (asLine) { parts.push(conicLine(gL, form, pc.a, ringFrac, nS, list, step, info.gr[turn ? pc.k : 0])); return; }
+            parts.push(conicGroup(gL, form, pc.a, ringFrac, nS, function (k) { return step ? sampleList(list, nS > 1 ? k / (nS - 1) : 0) : curveAt(list, (k + 0.5) / nS); }, info.gr[turn ? pc.k : 0], info.to === 'clear', !step && form === 'circle'));
+            return;
+          }
+          var pe;
+          if (form === 'circle') pe = svgEl('circle', { cx: gL.x.toFixed(3), cy: gL.y.toFixed(3), r: gL.r.toFixed(3) });
+          else {
+            pe = svgEl('path', { d: formPath(form, gL, pc.a, ringFrac) });
+            if (form === 'ring') pe.setAttribute('fill-rule', 'evenodd');   // 円環の半円・円環の4分の1円は1本の閉じた輪郭なので evenodd は要らない
+          }
+          var paint = kind === 'none' ? baseP : (kind === 'pageL' || kind === 'pageR') ? pagePaint() : addGrad(kind, gL, form, gAng, list, step ? P.gBands : 0);
+          if (outline) { pe.setAttribute('fill', 'none'); pe.setAttribute('stroke', paint); pe.setAttribute('stroke-width', sw); }
+          else pe.setAttribute('fill', paint);
+          parts.push(pe);
+        });
+      }
+      /* 足跡の円1つぶんのまとまり: 残りがある・中に重ねる・（透かす時に）要素が複数ある時は <g> で包む。不透明度・重ね方はまとまりに1つだけ付ける */
+      var unit = null, cell = cells && cells[it.idx];
+      if (P.fRest === 'next' || P.nest >= 2 || (opOn && parts.length > 1) || cell) {
+        unit = svgEl('g', {});
+        if (cell) {   // 均等に削る: まとまりを、切り分けの多角形（clipPath は defs へ）で切り抜く。不透明度・乗算は同じ <g> に付く
+          var cid = 'cc' + idq + (++clipN), cp = svgEl('clipPath', { id: cid });
+          cp.appendChild(svgEl('polygon', { points: cell.map(function (q) { return f3(q[0]) + ',' + f3(q[1]); }).join(' ') }));
+          defs.appendChild(cp);
+          unit.setAttribute('clip-path', 'url(#' + cid + ')');
+        }
+        parts.forEach(function (el) { unit.appendChild(el); });
+        g.appendChild(unit);
+        if (map) map.set(unit, it.idx);
+      } else {
+        parts.forEach(function (el) { g.appendChild(el); if (map) map.set(el, it.idx); });
+        if (parts.length === 1) unit = parts[0];
+      }
+      if (opOn && unit) {
+        if (P.op < 100) unit.setAttribute('opacity', String(+(P.op / 100).toFixed(3)));
+        if (P.blend === 'multiply') unit.setAttribute('style', 'mix-blend-mode:multiply');
+      }
+    });
+    if (defs.firstChild) g.insertBefore(defs, g.firstChild);
+    if (map) { artMap = map; lastAsgOf = asgOf; }
+    return g;
+  }
+  /* 手で直した所は、並び（GEO の値・版面の大きさ）が変わったら外す。直した時の鍵と今の鍵を比べる */
+  function syncEdits(key) {
+    if (!hasEdits()) { editsKey = ''; return; }
+    if (editsKey === '') { editsKey = key; return; }
+    if (editsKey !== key) { editsState = {}; editsKey = ''; toast('手で直した所を外しました'); }
+  }
+  /* 選んだ円の印（画面だけ。書き出しには入れない） */
+  function drawSel(res) {
+    var old = drawing.querySelector('.sel-layer');
+    if (old) old.parentNode.removeChild(old);
+    if (!selected.length) return;
+    res = res || currentResult().res;
+    var g = svgEl('g', { 'class': 'sel-layer', 'pointer-events': 'none' });
+    selected.forEach(function (i) {
+      var c = res.circles[i];
+      if (!c || c.outer) return;
+      var at = { cx: c.x.toFixed(3), cy: c.y.toFixed(3), fill: 'none', 'vector-effect': 'non-scaling-stroke' };
+      g.appendChild(svgEl('circle', Object.assign({ 'class': 'halo', r: c.r.toFixed(3), stroke: '#FFFFFF', 'stroke-width': 4 }, at)));
+      g.appendChild(svgEl('circle', Object.assign({ r: c.r.toFixed(3), stroke: '#0A5CFF', 'stroke-width': 2, 'stroke-dasharray': '6 3' }, at)));
+    });
+    drawing.appendChild(g);
+  }
+  /* 選んだ円・手で直した所が変わったら、パネルの「選んだ円」の群を出し入れする */
+  function refreshSelUI() {
+    var sig = selected.join(',') + '|' + (hasEdits() ? 1 : 0);
+    if (sig === selSig) return;
+    selSig = sig;
+    updateRows();
+    var f = null;
+    selected.forEach(function (i) { var x = lastAsgOf[i], fm = x && ((editsState[i] && editsState[i].form) || x.form); f = f === null ? fm : (f === fm ? f : ''); });
+    values.set('_selForm', f || '');
+  }
+  function setSelected(arr) {
+    selected = arr.slice().sort(function (a, b) { return a - b; });
+    drawSel(); refreshSelUI();
+  }
+  function render() {
+    applyPage();
+    var r = currentResult();
+    syncEdits(resultCache.key);
+    if (r.fresh && selected.length) selected = [];   // 並びが変わったら円の番号が変わる
+    drawing.innerHTML = '';
+    if (colorState.bg && colorState.bg !== 'none') {
+      drawing.appendChild(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: colorState.bg, 'pointer-events': 'none' }));
+    }
+    drawFrameGuide();
+    drawing.appendChild(buildArt(r.res));
+    drawSel(r.res);
+    if (r.fresh && !r.res.error) {
+      var n = r.res.circles.filter(function (c) { return !c.outer; }).length;
+      if (n === 0) toast('版面に収まる円がありません。基準の直径を小さくしてください', { kind: 'error' });
+      else if (r.res.stalled) toast(n + '個で止まりました');
+    }
+    refreshSelUI();
+    if (candOpen) paintCand();   // 候補のシートを開いているあいだは、色・版面の変更に合わせて見本を描き直す
+  }
+
+  /* 並べ方に関係ない行は隠す。kit に API が無いので、行の要素を直接 display で切り替える */
+  function seedUsed(P) {
+    return FREE_MODES.indexOf(P.mode) >= 0 || ((P.mode === 'hex' || P.mode === 'square') && P.thin > 0) || (P.mode === 'square' && P.gsize === 'pow2') ||
+      P.form === 'mix' || P.fVar === 'rand90' || P.fVar === 'rand45' || P.cOrder === 'rand';
+  }
+  /* 向きが効くのは 半円・4分の1円・混ぜる の形と、線形・回転・版面全体の線形のグラデ（円形のグラデは向きが無い） */
+  function shapeDir(P) { return isHalfF(P.form) || isQuarterF(P.form) || P.form === 'mix'; }
+  /* 1つの形ごとに色を通すグラデ（線形・円形・回転・混ぜる）。版面全体のグラデは配色の全色なので対象外 */
+  function gradKinds(P) { return P.grad === 'linear' || P.grad === 'radial' || P.grad === 'conic' || P.grad === 'mix'; }
+  /* 形の大きさが実際に効く値: 回した形で埋める時は常に円の中 */
+  function fitOf(P) { return P.fRest === 'turn' ? 'inside' : P.fFit; }
+  /* 回した形で埋めるが効く形: 半円・4分の1円・円環の半円・円環の4分の1円・混ぜる */
+  function turnForm(P) { return isHalfF(P.form) || isQuarterF(P.form) || P.form === 'mix'; }
+  /* 円の大きさが混ざる並べ方（線の太さの決め方が効く）: 自由に並べる種類は 大きさ が同じ以外／正方格子は 2倍・4倍／輪を重ねる・シュタイナーの鎖・ギャスケット・ドイルの螺旋は常に混ざる／六角格子・正方格子（同じ大きさ）は同じ */
+  function sizesMixed(P) {
+    if (FREE_MODES.indexOf(P.mode) >= 0) return P.size !== 'same';
+    if (P.mode === 'square') return P.gsize === 'pow2';
+    return P.mode !== 'hex';
+  }
+  var ROW_RULES = {
+    _selDel: function () { return selected.length > 0; }, _selNext: function () { return selected.length > 0; },
+    _selRot: function () { return selected.length > 0; }, _selForm: function () { return selected.length > 0; },
+    _selClear: function () { return selected.length > 0 || hasEdits(); },
+    align: function (P) { return P.gap < 0 && (P.mode === 'hex' || P.mode === 'square') && P.shape === 'frame'; },
+    cut: function (P) { return P.gap < 0; },
+    anchor: function (P) { return anchorUsed(P) && fitOf(P) === 'cell'; },   // 基準点は 形の大きさが「升目いっぱい」の時だけ効く
+    seed: seedUsed, _reseed: seedUsed,
+    n: function (P) { return FREE_MODES.indexOf(P.mode) >= 0; },
+    size: function (P) { return FREE_MODES.indexOf(P.mode) >= 0; },
+    d0: function (P) { return FREE_MODES.indexOf(P.mode) >= 0 || P.mode === 'hex' || P.mode === 'square' || P.mode === 'rings'; },
+    kmax: function (P) { return (FREE_MODES.indexOf(P.mode) >= 0 && (P.size === 'int' || P.size === 'pow2')) || (P.mode === 'square' && P.gsize === 'pow2'); },
+    gsize: function (P) { return P.mode === 'square'; },
+    split: function (P) { return P.mode === 'square' && P.gsize === 'pow2' && P.sPos === 'rand'; },
+    ringW: function (P) { return isHoleF(P.form) || P.form === 'mix'; },
+    fAng: function (P) { return shapeDir(P) || P.grad === 'linear' || P.grad === 'conic' || P.grad === 'mix' || P.grad === 'pageL'; },
+    fVar: function (P) { return shapeDir(P) || P.grad === 'linear' || P.grad === 'conic' || P.grad === 'mix'; },
+    sw: function (P) { return P.style !== 'fill' || P.mode === 'apollonian' || P.mode === 'steiner' || P.mode === 'gasket'; },
+    swMode: function (P) { return P.style !== 'fill' && sizesMixed(P); },   // 円の大きさが全部同じなら決め方は効かない
+    sPos: function (P) { return (FREE_MODES.indexOf(P.mode) >= 0 && P.size !== 'same') || (P.mode === 'square' && P.gsize === 'pow2'); },
+    pw: function (P) { return P.page === 'free'; }, ph: function (P) { return P.page === 'free'; },
+    cOrder: function (P) { return P.pal !== 'single' && (P.grad !== 'pageL' && P.grad !== 'pageR' || P.fRest !== 'none'); },
+    gTo: function (P) { return P.grad !== 'none' && P.grad !== 'pageL' && P.grad !== 'pageR'; },
+    fFit: function (P) { return P.fRest !== 'turn' && (isHalfF(P.form) || isQuarterF(P.form) || P.form === 'mix' || P.fRest !== 'none'); },
+    tCol: function (P) { return P.fRest === 'turn' && (isHalfF(P.form) || isQuarterF(P.form) || P.form === 'mix'); },
+    mxC: function (P) { return P.form === 'mix'; }, mxR: function (P) { return P.form === 'mix'; },
+    mxH: function (P) { return P.form === 'mix'; }, mxQ: function (P) { return P.form === 'mix'; },
+    mxRH: function (P) { return P.form === 'mix'; }, mxRQ: function (P) { return P.form === 'mix'; },
+    gStops: function (P) { return gradKinds(P); },
+    gShape: function (P) { return gradKinds(P); },
+    gBands: function (P) { return gradKinds(P) && P.gShape === 'step'; },
+    gRot: function (P) { return P.grad === 'linear' || P.grad === 'conic' || P.grad === 'mix'; },
+    gSteps: function (P) { return (P.grad === 'conic' || P.grad === 'mix') && P.gShape !== 'step'; },
+    conicOut: function (P) { return P.grad === 'conic' || P.grad === 'mix'; },
+    v: function (P) { return FREE_MODES.indexOf(P.mode) >= 0 && P.size === 'free'; },
+    touch: function (P) { return FREE_MODES.indexOf(P.mode) >= 0; },
+    snap: function (P) { return FREE_MODES.indexOf(P.mode) >= 0; },
+    sym: function (P) { return FREE_MODES.indexOf(P.mode) >= 0; },
+    symN: function (P) { return FREE_MODES.indexOf(P.mode) >= 0 && (P.sym === 'rot' || P.sym === 'dihedral'); },
+    shape: function (P) { return P.mode === 'hex' || P.mode === 'square'; },
+    rings: function (P) { return ((P.mode === 'hex' || P.mode === 'square') && P.shape !== 'frame') || P.mode === 'rings' || P.mode === 'steiner'; },
+    thin: function (P) { return P.mode === 'hex' || P.mode === 'square'; },
+    m: function (P) { return P.mode === 'rings'; },
+    center: function (P) { return P.mode === 'rings'; },
+    k: function (P) { return P.mode === 'steiner'; },
+    shift: function (P) { return P.mode === 'steiner'; },
+    rot: function (P) { return P.mode === 'steiner' || P.mode === 'doyle'; },
+    gn: function (P) { return P.mode === 'gasket'; },
+    dmin: function (P) { return P.mode === 'gasket' || P.mode === 'doyle'; },
+    p: function (P) { return P.mode === 'doyle'; },
+    q: function (P) { return P.mode === 'doyle'; }
+  };
+  function updateRows() {
+    var P = currentParams();
+    Object.keys(rowsByKey).forEach(function (k) {
+      var rule = ROW_RULES[k], show = rule ? rule(P) : true;
+      rowsByKey[k].style.display = show ? '' : 'none';
+      rowsByKey[k].hidden = !show;   // スマホ版は行の display を強制するため、hidden でも隠す（PC は style.display のまま）
+    });
+    groupEls.forEach(function (g) {
+      var any = false;
+      Array.prototype.forEach.call(g.children, function (el) { if (!el.classList.contains('sk-grp-ttl') && !el.classList.contains('sm-grp-head') && el.style.display !== 'none') any = true; });   // スマホ版が足す見出し（sm-grp-head）は数えない: 数えると中身の無い群が後から現れ、一覧が飛ぶ
+      g.style.display = any ? '' : 'none';
+    });
+    var turnBtn = rowsByKey.fRest && rowsByKey.fRest.querySelector('button[data-val="turn"]');   // 残り「回した形で埋める」は 半円・4分の1円・円環の半円・円環の4分の1円・混ぜる の時だけ
+    if (turnBtn) turnBtn.style.display = turnForm(P) ? '' : 'none';
+    var poly = rowsByKey.shape && rowsByKey.shape.querySelector('button[data-val="polygon"]');
+    if (poly) poly.textContent = P.mode === 'square' ? '正方形' : '六角形';
+  }
+  /* 並べ方を切り替えた時の段数の既定（共用の値がどの並べ方でも使える長さになるように） */
+  var RINGS_DEFAULT = { hex: 3, square: 3, rings: 4, steiner: 2 };
+  function modeGroup(m) { return m === 'hex' || m === 'square' ? 'grid' : m; }
+  var prevMode = DEF.mode;
+
+  /* --- 取り消し（§7 ⌘Z/⇧⌘Z）。全パラメータ＋色 ---------------------------------------- */
+  var hist = Studio.history(100);
+  function snapshot() {
+    return { p: currentParams(), memo: memoText(),
+      color: { fill: colorState.fill, stroke: colorState.stroke, bg: colorState.bg } };
+  }
+  function pushHist() { clearTimeout(pushHist._t); pushHist._t = setTimeout(function () { hist.push(snapshot()); }, 300); }
+  function pushHistNow() { clearTimeout(pushHist._t); hist.push(snapshot()); }
+  /* exact: 取り消し・復元・動きの設定のように、保存した設定をそのまま戻す時（手で直した所も保存のとおり）。
+     そうでない時（set・ランダム・候補）は、edits が無ければ今のまま。並びが変わると render が外す */
+  function applyParamsToState(p, exact) {
+    if (p.pal !== undefined && palNorm(p.pal) === null) throw new Error('配色の値が不正です');   // 途中まで入れる前に断る
+    PKEYS.forEach(function (k) { if (p[k] !== undefined) uiSet(k, p[k]); });
+    ['fill', 'stroke', 'bg'].forEach(function (k) { if (p[k] !== undefined) colorState[k] = p[k]; });
+    if (p.edits !== undefined || exact) {
+      editsState = sanitizeEdits(p.edits);
+      if (!hasEdits()) editsKey = '';
+      else if (exact) editsKey = geoKeyOf(currentParams());
+    }
+    prevMode = values.mode;
+    updateRows();
+  }
+  function applyState(s) {
+    if (!s) return;
+    applyParamsToState(s.p, true);
+    if (s.color) {
+      colorState.fill = s.color.fill; colorState.stroke = s.color.stroke; colorState.bg = s.color.bg;
+      ['fill', 'stroke', 'bg'].forEach(function (k) { sb.colors.set(k, colorState[k]); });
+    }
+    if (s.memo !== undefined && bar) bar.setMemo(s.memo);
+    render();
+  }
+
+  var G = ['並べ方', '版面', '大きさ', '接し方', '形', '混ぜる形', '見た目', 'グラデーション'];   // 画面に出る見出しの並びそのまま（panelSpec が上から G[0]〜G[7] を順に使う）
+  function numRange(key, label, unit, min, max, value, extra) {
+    var it = { type: 'range', integer: true, key: key, label: label, unit: unit, min: min, max: max, step: 1, value: value };
+    for (var k in (extra || {})) it[k] = extra[k];
+    return it;
+  }
+  var ANGLE_STOPS = (function () {   // 30°と45°の倍数に吸着
+    var o = [];
+    for (var a = 0; a <= 360; a += 15) if (a % 30 === 0 || a % 45 === 0) o.push(a);
+    return o;
+  })();
+  var panelSpec = [
+    { type: 'group', label: '選んだ円' },   // 版面で円を選んだ時だけ出る（手で直す）。DOM の先頭に置く＝スクロールしても見えるよう CSS で上に留める
+    { type: 'button', key: '_selDel', label: '消す', onClick: function () { selDel(); } },
+    { type: 'button', key: '_selNext', label: '次の色', onClick: function () { selNext(); } },
+    { type: 'button', key: '_selRot', label: '90°回す', onClick: function () { selRot(); } },
+    { type: 'toggle', key: '_selForm', label: '選んだ円の形', value: '', options: ['circle', 'ring', 'half', 'quarter', 'rhalf', 'rquarter'].map(function (f) { return { value: f, label: FORM_LABEL[f] }; }) },
+    { type: 'button', key: '_selClear', label: '手で直した所を全部戻す', onClick: function () { clearEdits(); } },
+    { type: 'group', label: G[0] },
+    { type: 'select', key: 'mode', label: '種類', value: DEF.mode, options: MODES.map(function (m) { return { value: m, label: MODE_LABEL[m] }; }) },
+    { type: 'button', key: '_randomAll', label: '全部ランダム', onClick: function () { randomAllNew(); } },
+    { type: 'button', key: '_randomSame', label: '種類はそのままでランダム', onClick: function () { randomSameNew(); } },
+    { type: 'button', key: '_randomColor', label: '色だけランダム', onClick: function () { randomColorNew(); } },
+    { type: 'button', key: '_cand', label: '候補を8枚', onClick: function () { candOpen ? closeCand() : openCand(); } },
+    numRange('n', '円の数', '個', 3, 400, DEF.n, { stops: [] }),
+    numRange('m', '1周の円の数', '個', 3, 36, DEF.m),
+    numRange('k', '鎖の円の数', '個', 3, 30, DEF.k),
+    numRange('gn', '最初の円の数', '個', 2, 12, DEF.gn),
+    numRange('p', 'らせんの腕の数 p', '', 2, 20, DEF.p, { stops: [] }),
+    numRange('q', 'らせんの腕の数 q', '', 2, 40, DEF.q, { stops: [] }),
+    { type: 'toggle', key: 'shape', label: '外形', value: DEF.shape, options: [
+      { value: 'circle', label: '円' }, { value: 'polygon', label: '六角形' }, { value: 'frame', label: '版面いっぱい' }] },
+    numRange('rings', '周の数', '周', 1, 20, DEF.rings, { stops: [] }),
+    numRange('thin', '間引く', '%', 0, 80, DEF.thin),
+    { type: 'checkbox', key: 'center', label: '中央に円を置く', value: DEF.center },
+    { type: 'range', key: 'shift', label: 'ずらし', unit: '', min: 0, max: 0.9, step: 0.05, decimals: 2, value: DEF.shift },
+    numRange('rot', '回転', '°', 0, 360, DEF.rot),
+    { type: 'number', key: 'seed', label: '種', unit: '', min: 0, max: 4294967295, step: 1, integer: true, value: DEF.seed, stops: [], wide: true },
+    { type: 'button', key: '_reseed', label: '種を変えて作り直す（N）', onClick: function () { reseed(); } },
+    { type: 'group', label: G[1] },
+    { type: 'select', key: 'page', label: '版面', value: DEF.page, options: PAGES.map(function (k) { return { value: k, label: PAGE_LABEL[k] }; }) },
+    numRange('pw', '幅', 'mm', 50, 1000, DEF.pw, { stops: [] }),
+    numRange('ph', '高さ', 'mm', 50, 1000, DEF.ph, { stops: [] }),
+    { type: 'group', label: G[2] },
+    { type: 'toggle', key: 'size', label: '大きさ', value: DEF.size, options: [
+      { value: 'same', label: '同じ' }, { value: 'int', label: '整数倍' }, { value: 'pow2', label: '2倍・4倍' }, { value: 'free', label: 'ばらばら' }] },
+    { type: 'toggle', key: 'gsize', label: '大きさ', value: DEF.gsize, options: [
+      { value: 'same', label: '同じ' }, { value: 'pow2', label: '2倍・4倍' }] },
+    { type: 'toggle', key: 'sPos', label: '大きさの並び', value: DEF.sPos, options: SPOSS.map(function (k) { return { value: k, label: SPOS_LABEL[k] }; }) },
+    numRange('d0', '基準の直径', 'mm', 2, 100, DEF.d0, { stops: [] }),
+    { type: 'range', key: 'gap', label: '隙間', unit: 'mm', min: -20, max: 20, step: 0.5, decimals: 1, value: DEF.gap, stops: [0] },
+    { type: 'toggle', key: 'align', label: '合わせる所', value: DEF.align, options: [
+      { value: 'fit', label: '四辺' }, { value: 'tl', label: '左上' }, { value: 'tr', label: '右上' }, { value: 'bl', label: '左下' }, { value: 'br', label: '右下' }] },
+    numRange('kmax', '最大の倍率', '倍', 2, 8, DEF.kmax, { stops: [] }),
+    numRange('split', '分ける割合', '%', 0, 100, DEF.split),
+    { type: 'range', key: 'v', label: 'ばらつき', unit: '', min: 0, max: 1, step: 0.05, decimals: 2, value: DEF.v },
+    { type: 'range', key: 'dmin', label: '最小の直径', unit: 'mm', min: 0.5, max: 20, step: 0.5, decimals: 1, value: DEF.dmin, stops: [] },
+    { type: 'group', label: G[3] },
+    numRange('touch', '接する円の数', '個', 1, 3, DEF.touch),
+    { type: 'toggle', key: 'snap', label: '角度の刻み', value: String(DEF.snap), options: [
+      { value: '0', label: 'なし' }, { value: '90', label: '90°' }, { value: '60', label: '60°' }, { value: '45', label: '45°' }, { value: '30', label: '30°' }] },
+    { type: 'toggle', key: 'sym', label: '対称', value: DEF.sym, options: [
+      { value: 'none', label: 'なし' }, { value: 'mirror', label: '左右' }, { value: 'rot', label: '回転' }, { value: 'dihedral', label: '回転と左右' }] },
+    numRange('symN', '回転の数', '回', 2, 12, DEF.symN, { stops: [] }),
+    { type: 'group', label: G[4] },
+    { type: 'toggle', key: 'form', label: '形', value: DEF.form, options: FORMS.map(function (f) { return { value: f, label: FORM_LABEL[f] }; }) },
+    numRange('ringW', '円環の太さ', '%', 5, 90, DEF.ringW),
+    numRange('fAng', '向き', '°', 0, 360, DEF.fAng, { stops: ANGLE_STOPS }),
+    { type: 'toggle', key: 'fVar', label: '向きの変え方', value: DEF.fVar, options: [
+      { value: 'same', label: 'そろえる' }, { value: 'rand90', label: '90°ずつばらばら' }, { value: 'rand45', label: '45°ずつばらばら' }, { value: 'alt', label: '交互' }] },
+    { type: 'toggle', key: 'fFit', label: '形の大きさ', value: DEF.fFit, options: [
+      { value: 'inside', label: '円の中' }, { value: 'cell', label: 'マス目いっぱい' }] },
+    { type: 'toggle', key: 'cut', label: '重なり', value: DEF.cut, options: [
+      { value: 'stack', label: '重ねる' }, { value: 'even', label: '均等に削る' }] },
+    { type: 'toggle', key: 'anchor', label: '基準点', value: DEF.anchor, options: [
+      { value: 'cw', label: '右回りの端' }, { value: 'ccw', label: '左回りの端' }, { value: 'center', label: 'マス目の中心' }] },
+    { type: 'toggle', key: 'fRest', label: '円の中の空き部分', value: DEF.fRest, options: [
+      { value: 'none', label: 'そのまま' }, { value: 'next', label: '次の色で塗る' }, { value: 'turn', label: '回転した形で塗る' }] },
+    { type: 'toggle', key: 'tCol', label: '埋める形の色', value: DEF.tCol, options: [
+      { value: 'same', label: '同じ色' }, { value: 'next', label: '次の色' }] },
+    numRange('nest', '内側に入れる数', '重', 1, 5, DEF.nest),
+    { type: 'group', label: G[5] },
+    { type: 'checkbox', key: 'mxC', label: '円', value: DEF.mxC },
+    { type: 'checkbox', key: 'mxR', label: '円環', value: DEF.mxR },
+    { type: 'checkbox', key: 'mxH', label: '半円', value: DEF.mxH },
+    { type: 'checkbox', key: 'mxQ', label: '4分の1円', value: DEF.mxQ },
+    { type: 'checkbox', key: 'mxRH', label: '円環の半円', value: DEF.mxRH },
+    { type: 'checkbox', key: 'mxRQ', label: '円環の4分の1円', value: DEF.mxRQ },
+    { type: 'group', label: G[6] },
+    { type: 'toggle', key: 'style', label: '描き方', value: DEF.style, options: [
+      { value: 'fill', label: '塗り' }, { value: 'line', label: '線' }, { value: 'alt', label: '交互' }] },
+    { type: 'range', key: 'sw', label: '線の太さ', unit: 'mm', min: 0.1, max: 10, step: 0.1, decimals: 1, value: DEF.sw, stops: [] },
+    { type: 'toggle', key: 'swMode', label: '線の太さの決め方', value: DEF.swMode, options: [
+      { value: 'same', label: '同じ' }, { value: 'rel', label: '大きさに合わせる' }] },
+    { type: 'select', key: 'pal', label: '配色', value: DEF.pal, options: PAL_OPTIONS },
+    { type: 'toggle', key: 'cOrder', label: '色の当て方', value: DEF.cOrder, options: CORDERS.map(function (k) { return { value: k, label: CORDER_LABEL[k] }; }) },
+    numRange('op', '不透明度', '%', 10, 100, DEF.op),
+    { type: 'toggle', key: 'blend', label: '描画モード', value: DEF.blend, options: [
+      { value: 'normal', label: '通常' }, { value: 'multiply', label: '乗算' }] },
+    { type: 'button', key: '_reset', label: '最初の形に戻す', onClick: function () { resetShape(); } },
+    { type: 'group', label: G[7] },
+    { type: 'toggle', key: 'grad', label: 'グラデーション', value: DEF.grad, options: GRADS.map(function (k) { return { value: k, label: GRAD_LABEL[k] }; }) },
+    numRange('gStops', '色の数', '色', 2, 6, DEF.gStops),
+    { type: 'toggle', key: 'gShape', label: '変わり方', value: DEF.gShape, options: [
+      { value: 'smooth', label: 'なめらか' }, { value: 'step', label: '段々' }] },
+    numRange('gBands', '段の数', '段', 2, 12, DEF.gBands),
+    { type: 'toggle', key: 'gRot', label: 'グラデの向き', value: DEF.gRot, options: [
+      { value: 'shape', label: '形に合わせる' }, { value: 'r90', label: '90°ずつばらばら' }, { value: 'free', label: 'ばらばら' }] },
+    { type: 'toggle', key: 'gTo', label: '終わりの色', value: DEF.gTo, options: [
+      { value: 'next', label: '次の色' }, { value: 'white', label: '白' }, { value: 'clear', label: '透明' }, { value: 'rand', label: 'ばらばら' }] },
+    numRange('gSteps', '分割の数', '個', 12, 180, DEF.gSteps),
+    { type: 'toggle', key: 'conicOut', label: '回転グラデの書き出し', value: DEF.conicOut, options: [
+      { value: 'wedge', label: '扇' }, { value: 'stroke', label: '線に沿って' }] }
+  ];
+  values = Studio.panel('#panel', panelSpec, function (v, key) {
+    if (key === null) return;
+    if (key === '_selForm') { selForm(v._selForm); return; }
+    if (key === 'mode') {
+      if (modeGroup(v.mode) !== modeGroup(prevMode) && RINGS_DEFAULT[v.mode] != null) uiSet('rings', RINGS_DEFAULT[v.mode]);
+      /* 自由に並べる種類へ移る時、最初の形の 40mm のままだと 200mm の版面に十数個しか入らず止まる → 16mm に下げる */
+      if (FREE_MODES.indexOf(v.mode) >= 0 && FREE_MODES.indexOf(prevMode) < 0 && v.d0 > 24) uiSet('d0', 16);
+      prevMode = v.mode;
+    }
+    /* 升目いっぱいの間は、向きの値そのものを 90° の倍数に寄せる（数字と絵がずれないように） */
+    if (key === 'fFit' || key === 'fAng') {
+      var pc = currentParams();
+      if (pc.fFit === 'cell' && ROW_RULES.fFit(pc)) { var sn = Math.round(pc.fAng / 90) * 90; if (sn !== pc.fAng) uiSet('fAng', sn); }
+    }
+    if (key === 'pal') { syncPalOptions(v.pal); refreshPalButton(); }   // 一覧から外した配色から別の配色にしたら、その 1 組を選択肢から消す
+    updateRows(); render(); pushHist();
+  });
+  /* パネルの行を key で引けるようにする（グループごとに、見出しの次から spec の順に並んでいる） */
+  (function () {
+    var gi = -1, pos = 0, groups = values.mount.querySelectorAll(':scope > .sk-grp');
+    groupEls = Array.prototype.slice.call(groups);
+    panelSpec.forEach(function (item) {
+      if (item.type === 'group') { gi++; pos = 1; return; }
+      var el = groups[gi] && groups[gi].children[pos++];
+      if (el && item.key) rowsByKey[item.key] = el;
+      if (el && item.key && item.type !== 'button' && item.key.charAt(0) !== '_' && NO_LOCK.indexOf(item.key) < 0) addLockButton(el, item);
+    });
+    groupEls[0].classList.add('sel-grp');
+    var randomActions = document.createElement('div');
+    randomActions.className = 'random-actions';
+    rowsByKey._randomAll.parentNode.insertBefore(randomActions, rowsByKey._randomAll);
+    ['_randomAll', '_randomSame', '_randomColor', '_cand'].forEach(function (key) { randomActions.appendChild(rowsByKey[key]); });
+  })();
+  /* 配色の行を、色帯つきの一覧にする（元の <select> は隠れたまま値を持つ） */
+  (function () { var sel = palSelectEl(); if (sel) palHandle = PL.enhance(sel, { scope: PAL_SCOPE }); })();
+  syncLocks();
+
+  function reseed() {
+    uiSet('seed', Math.floor(Math.random() * 1e9));
+    render(); pushHistNow();
+  }
+  /* --- 全部ランダム: 並べ方・大きさ・形・向き・色・グラデを全部、種 s から決めて描く（同じ s なら同じ設定）。
+     版面の大きさ・上部バーの塗り／線／背景色は変えない。円が 3 個以上・300 個以下で描ける組み合わせだけを選ぶ -------- */
+  /* keep: 並べ方の種類（mode）を変えずに、それ以外を全部選び直す（持ち主「選んだこうしの中でランダムにも」2026-11-28） */
+  function isLocked(k) { return locks.indexOf(k) >= 0; }
+  /* curArg: 変える元の設定（既定は今の設定。候補は作る時の設定を渡す） */
+  function randomAllParams(s, keep, curArg) {
+    keep = keep || isLocked('mode');   // 種類を固定した時は「種類はそのままでランダム」と同じ動き
+    var rng = Studio.rng((Math.imul(Math.floor(+s) | 0, 2654435761) ^ 0x9e3779b9) >>> 0);
+    function pick(arr) { return arr[Math.floor(rng() * arr.length)]; }
+    function ri(lo, hi) { return lo + Math.floor(rng() * (hi - lo + 1)); }
+    function chance(pr) { return rng() < pr; }
+    var palChoices = PAL_VALUES.filter(function (v) { return v !== 'single'; });
+    var cur0 = curArg || currentParams(), dm0 = dimsOf(cur0), areaK = Math.sqrt(Math.max(0.25, dm0[0] * dm0[1] / (WORLD_SIDE * WORLD_SIDE)));   // 版面の面積が 200×200 の何倍か（の平方根）。自由に並べる種類の円の大きさをこれで広げる
+    function geometry(mode) {
+      var g = { mode: mode };
+      if (FREE_MODES.indexOf(mode) >= 0) {
+        g.n = ri(30, 150); g.size = pick(['same', 'same', 'int', 'pow2', 'free']); g.kmax = pick([2, 3, 4]); g.v = pick([0.3, 0.6, 0.9]);
+        g.d0 = Math.max(4, Math.min(30, Math.round(Math.sqrt(4000 / (g.n * 0.785 * (g.size === 'same' ? 1 : 2.2))))));
+        g.d0 = Math.max(4, Math.min(100, Math.round(g.d0 * areaK)));   // 版面が大きい時は 円の数はそのままで基準の直径を広げる（A3 でも版面いっぱいに広がる）
+        g.touch = chance(0.8) ? 1 : 2; g.snap = pick([0, 0, 0, 90, 60, 45, 30]);
+        g.sym = chance(0.7) ? 'none' : pick(['mirror', 'rot', 'dihedral']); g.symN = ri(2, 6);
+      } else if (mode === 'hex' || mode === 'square') {
+        g.shape = pick(['circle', 'polygon', 'frame']); g.rings = ri(1, 5); g.thin = chance(0.75) ? 0 : ri(10, 40);
+        g.d0 = g.shape === 'frame' ? ri(14, 40) : ri(10, 30);
+        if (mode === 'square' && chance(0.25)) { g.gsize = 'pow2'; g.kmax = pick([2, 4]); g.split = ri(30, 70); g.d0 = ri(10, 16); }
+      } else if (mode === 'rings') {
+        g.m = ri(6, 16); g.rings = ri(2, 6); g.d0 = ri(8, 30); g.center = chance(0.6);
+      } else if (mode === 'steiner') {
+        g.k = ri(5, 12); g.shift = pick([0, 0.2, 0.3, 0.5]); g.rot = ri(0, 360); g.rings = ri(1, 4);
+      } else if (mode === 'gasket') {
+        g.gn = ri(3, 6); g.dmin = pick([5, 6, 8, 10]);
+      } else {
+        var pq = pick([[8, 16], [8, 16], [6, 12], [7, 14], [10, 20]]); g.p = pq[0]; g.q = pq[1]; g.dmin = pick([3, 4, 5]); g.rot = ri(0, 360);
+      }
+      g.gap = chance(0.7) ? 0 : pick([-2, -1, -0.5, 0.5, 1, 2]);
+      return g;
+    }
+    var look = {
+      form: pick(FORMS), ringW: ri(20, 60), fAng: chance(0.5) ? 0 : 15 * ri(0, 23), fVar: pick(FVARS), fFit: chance(0.7) ? 'inside' : 'cell',
+      fRest: pick(FRESTS), grad: pick(['none', 'none', 'linear', 'radial', 'conic', 'mix', 'pageL', 'pageR']),
+      gTo: pick(['next', 'next', 'white', 'clear', 'rand']), gStops: chance(0.5) ? 2 : ri(3, 6), gShape: chance(0.7) ? 'smooth' : 'step',
+      gBands: ri(3, 8), gRot: pick(['shape', 'shape', 'r90', 'free']), tCol: pick(TCOLS), gSteps: ri(72, 144),
+      style: pick(['fill', 'fill', 'fill', 'fill', 'fill', 'fill', 'line', 'alt']), pal: chance(0.12) ? 'single' : pick(palChoices), cOrder: pick(CORDERS_RAND),
+      mxC: chance(0.6), mxR: chance(0.6), mxH: chance(0.6), mxQ: chance(0.6), seed: Math.floor(rng() * 1e9)
+    };
+    if ([look.mxC, look.mxR, look.mxH, look.mxQ].filter(Boolean).length < 2) { look.mxC = true; look.mxH = true; }
+    var rMx = Studio.rng((Math.imul(Math.floor(+s) | 0, 668265263) ^ 0x165667b1) >>> 0);   // 円環の半円・円環の4分の1円を混ぜるかも別の乱数で決める（今までの選び方を動かさない）
+    look.mxRH = rMx() < 0.3; look.mxRQ = rMx() < 0.3;
+    var rNest = Studio.rng((Math.imul(Math.floor(+s) | 0, 374761393) ^ 0x1b873593) >>> 0);   // 他の選び方の乱数を動かさないよう、別の乱数で決める
+    look.nest = rNest() < 0.7 ? 1 : 2 + Math.floor(rNest() * 3);   // 中に重ねる数: 1 を多めに（扇が多くなりすぎないよう下で枚数を抑える）
+    var rNew = Studio.rng((Math.imul(Math.floor(+s) | 0, 3266489917) ^ 0x27d4eb2f) >>> 0);   // v0.21.0 で足した選び方（升目いっぱい・均等に削る・基準点・正方格子の重み）は別の乱数で決める
+    var cur = curArg || currentParams(), mode = keep ? cur.mode : (rNew() < 0.25 ? 'square' : pick(MODES)), P = null, tries = 0;   // 正方格子（升目いっぱい・均等に削る・基準点が効く並べ方）を 4回に1回は選ぶ
+    look.page = cur.page; look.pw = cur.pw; look.ph = cur.ph;   // 版面の大きさは変えない
+    look.op = cur.op; look.blend = cur.blend; look.sw = cur.sw; look.swMode = cur.swMode;   // 自分で決めた 不透明度・重ね方・線の太さ・線の太さの決め方 も変えない（v0.21.0）
+    look.cut = cur.cut || DEF.cut;                               // 重なり（重ねる／均等に削る）の初めの値。隙間がマイナスの時は下で選び直す
+    look.anchor = cur.anchor || DEF.anchor;                      // 基準点の初めの値（同上）
+    look.conicOut = cur.conicOut || DEF.conicOut;                // 回転グラデの書き出しも変えない
+    /* 升目いっぱい・残りを次の色で埋める（升目の正方形）は正方格子でだけ隙間なく並ぶ。ほかの並べ方では四角が重なってはみ出すので選ばない（2026-11-28 目視） */
+    if (mode !== 'square') { look.fFit = 'inside'; if (look.fRest === 'next' && look.form === 'circle') look.fRest = 'none'; }
+    else look.fFit = rNew() < 0.7 ? 'cell' : 'inside';   // 正方格子では 升目いっぱいを多めに（7割）
+    if (!turnForm(look)) { if (look.fRest === 'turn') look.fRest = pick(['none', 'next']); }   // 回した形で埋めるは 半円・4分の1円・混ぜる の時だけ（円・円環では 空けると同じ絵になる）
+    var cutR = rNew(), anchorR = rNew();
+    while (tries++ < 30) {
+      if (keep && tries >= 25) {   // 選び直しても収まらない時は、並べ方の値を今のまま（見た目だけ変える）
+        var geo = {}; GEO_KEYS.forEach(function (k) { geo[k] = cur[k]; });
+        P = Object.assign({}, DEF, look, geo);
+      } else {
+        P = Object.assign({}, DEF, look, geometry(tries < 25 ? mode : 'hex'));
+        if (tries >= 25) Object.assign(P, { shape: 'polygon', rings: 3, d0: 20, thin: 0, gap: 0, fFit: 'inside' });
+      }
+      if (P.gap < 0) { P.cut = cutR < 0.5 ? 'even' : 'stack'; P.anchor = ANCHORS[Math.min(2, Math.floor(anchorR * 3))]; }   // 隙間がマイナスの時は 均等に削るを半分・基準点は 右回り／左回り／マスの中心 を混ぜる
+      else { P.cut = DEF.cut; P.anchor = DEF.anchor; }   // 隙間がマイナスでない時は 初めの値（今の設定に左右されず、同じ種なら同じ設定になる）
+      locks.forEach(function (k) { if (cur[k] !== undefined) P[k] = cur[k]; });   // 固定した行は今の値のまま（絵が出ない時は、下の再試行でほかの値を選び直す）
+      var res = generate(P), n = res.error ? 0 : res.circles.filter(function (c) { return !c.outer; }).length;
+      if (n >= 3 && n <= 300) {
+        /* 回転グラデの扇が多すぎて重くならないように、扇の総数を抑える */
+        var pieces = (P.fRest === 'turn' ? 4 : 1) * n * P.nest;
+        if (!isLocked('gSteps')) P.gSteps = Math.max(12, Math.min(P.gSteps, Math.floor(FAN_CAP / pieces)));
+        break;
+      }
+    }
+    return P;
+  }
+  function randomAll(s, keep) {
+    applyParamsToState(randomAllParams(s, keep));
+    render(); pushHistNow();
+  }
+  function randomAllNew() { randomAll(Math.floor(Math.random() * 1e9)); }
+  function randomSameNew() { randomAll(Math.floor(Math.random() * 1e9), true); }
+  /* --- 色だけランダム: 配色 pal（今と違う・単色以外）・色の当て方 cOrder・色の種 cSeed だけを変える。並び・形・向き・グラデの種類・終わりの色・描き方は変えない。
+     keepPal が true なら配色も当て方も変えず、色の種だけ変える（ばらばらの色の並びが変わる） --------------- */
+  function randomColorParams(s, keepPal, cur) {
+    var rng = Studio.rng((Math.imul(Math.floor(+s) | 0, 2246822519) ^ 0x85ebca6b) >>> 0), p = { cSeed: 1 + Math.floor(rng() * 1e9) };
+    if (!keepPal) {
+      var choices = PAL_VALUES.filter(function (v) { return v !== 'single' && v !== cur.pal; });
+      var pick1 = choices[Math.floor(rng() * choices.length)], pick2 = CORDERS_RAND[Math.floor(rng() * CORDERS_RAND.length)];
+      if (!isLocked('pal')) p.pal = pick1;         // 固定した配色・当て方は変えない（色の種だけが変わる）
+      if (!isLocked('cOrder')) p.cOrder = pick2;
+    }
+    return p;
+  }
+  function randomColor(s, keepPal) {
+    applyParamsToState(randomColorParams(s, keepPal, currentParams()));
+    render(); pushHistNow();
+  }
+  function randomColorNew() { randomColor(Math.floor(Math.random() * 1e9), false); }
+  function resetShape() {
+    Object.keys(INIT_SHAPE).forEach(function (k) { uiSet(k, INIT_SHAPE[k]); });
+    prevMode = values.mode;
+    updateRows(); render(); pushHistNow(); toast('最初の形に戻しました');
+  }
+  /* --- 固定: 行ごとに「ランダムと候補で変えない」を決める。localStorage に保存（封筒・履歴には入れない） ---------- */
+  function lockableKeys() {
+    return panelSpec.filter(function (it) { return it.key && it.type !== 'group' && it.type !== 'button' && it.key.charAt(0) !== '_' && NO_LOCK.indexOf(it.key) < 0; }).map(function (it) { return it.key; });
+  }
+  function saveLocks() { try { localStorage.setItem(LOCK_KEY, JSON.stringify(locks)); } catch (e) {} }
+  function addLockButton(row, item) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'lock'; b.textContent = '固定'; b.dataset.key = item.key; b.setAttribute('aria-pressed', 'false');
+    b.title = '「' + (item.label || item.key) + '」をランダムと候補で変えない';
+    b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); toggleLock(item.key); });
+    (item.type === 'range' || item.type === 'number' ? row.querySelector('.sk-rowhead') : row).appendChild(b);
+  }
+  function toggleLock(k) {
+    var i = locks.indexOf(k);
+    if (i >= 0) locks.splice(i, 1); else locks.push(k);
+    saveLocks(); syncLocks();
+  }
+  function syncLocks() {
+    if (!syncLocks.loaded) {   // 初回だけ保存した固定を読む
+      syncLocks.loaded = true;
+      try {
+        var all = lockableKeys(), a = JSON.parse(localStorage.getItem(LOCK_KEY));
+        if (Array.isArray(a)) locks = a.filter(function (k, i) { return all.indexOf(k) >= 0 && a.indexOf(k) === i; });
+      } catch (e) { locks = []; }
+    }
+    Array.prototype.forEach.call(values.mount.querySelectorAll('button.lock'), function (b) { b.setAttribute('aria-pressed', String(isLocked(b.dataset.key))); });
+  }
+
+  /* --- 円を手で直す: 版面の形をクリックで選び、消す・次の色・90°回す・形を変える。直した所は edits に持つ ----------- */
+  function flushHist() { clearTimeout(pushHist._t); hist.push(snapshot()); }   // 直す前の状態を履歴に残してから変える（⌘Z で戻れるように）
+  function editSel(fn, clearAfter) {
+    if (!selected.length || candOpen) return;
+    flushHist();
+    selected.forEach(function (i) {
+      var e = Object.assign({}, editsState[i]);
+      fn(e);
+      Object.keys(e).forEach(function (k) { if (e[k] === undefined || e[k] === 0 || e[k] === false) delete e[k]; });
+      if (Object.keys(e).length) editsState[i] = e; else delete editsState[i];
+    });
+    if (hasEdits() && editsKey === '') editsKey = resultCache.key;
+    if (clearAfter) selected = [];
+    render(); pushHistNow();
+  }
+  function selDel() { editSel(function (e) { e.del = true; }, true); }
+  function selNext() { editSel(function (e) { e.ci = ((e.ci || 0) + 1) % 2520; }); }
+  function selRot() { editSel(function (e) { e.a = ((e.a || 0) + 90) % 360; }); }
+  function selForm(f) { if (f) editSel(function (e) { e.form = f; }); }
+  function clearEdits() {
+    if (!hasEdits()) return;
+    flushHist();
+    editsState = {}; editsKey = '';
+    render(); pushHistNow();
+  }
+  drawing.addEventListener('mousedown', function (e) { if (e.shiftKey) e.preventDefault(); });   // Shift＋クリックで足す時に、文字の選択が広がらないように
+  drawing.addEventListener('click', function (e) {
+    if (candOpen) return;
+    var t = e.target, idx = null;
+    while (t && t !== drawing) { if (artMap && artMap.has(t)) { idx = artMap.get(t); break; } t = t.parentNode; }
+    if (idx === null) { if (!e.shiftKey && selected.length) setSelected([]); return; }
+    if (e.shiftKey) setSelected(selected.indexOf(idx) >= 0 ? selected.filter(function (x) { return x !== idx; }) : selected.concat(idx));
+    else setSelected([idx]);
+  });
+
+  /* --- 候補を8枚並べて選ぶ（画面だけの状態。封筒・履歴には入れない）。見た目と操作は 136_グリッドパターン と同じ ------------ */
+  var CAND_N = 8;
+  function sameGeo(a, b) { return GEO_KEYS.every(function (k) { return a[k] === b[k]; }); }
+  /* 候補1枚の設定（params() と同じ形）。変える所 kind: all＝全部ランダム／same＝種類はそのままでランダム／color＝色だけランダム。固定は randomAllParams・randomColorParams が守る */
+  function candBuild(kind, seed, cur) {
+    var P = kind === 'color' ? Object.assign({}, cur, randomColorParams(seed, false, cur)) : randomAllParams(seed, kind === 'same', cur), o = {};
+    PKEYS.forEach(function (k) { o[k] = P[k] !== undefined ? P[k] : cur[k]; });
+    o.cSeed = P.cSeed !== undefined ? P.cSeed : cur.cSeed;
+    o.snap = +o.snap || 0; o.center = !!o.center; o.seed = Math.round(+o.seed) || 0;
+    ['split', 'ringW', 'fAng', 'gSteps', 'gap', 'gStops', 'gBands', 'sw', 'op', 'nest', 'pw', 'ph'].forEach(function (k) { o[k] = +o[k]; });
+    o.edits = sameGeo(o, cur) ? JSON.parse(JSON.stringify(cur.edits)) : {};   // 並びが同じなら手で直した所も引き継ぐ
+    return o;
+  }
+  function newCands(prev) {
+    var cur = currentParams(), out = [];
+    for (var k = 0; k < CAND_N; k++) {
+      out.push(prev && prev[k] && prev[k].pinned ? prev[k] : { P: candBuild(candKind, Math.floor(Math.random() * 1e9), cur), pinned: false, res: null, rk: '' });
+    }
+    return out;
+  }
+  function candArt(c, i) {
+    var cr = currentResult(), gk = geoKeyOf(c.P), res;
+    if (gk === resultCache.key) res = cr.res;
+    else { if (c.rk !== gk) { c.res = generate(c.P); c.rk = gk; } res = c.res; }
+    if (!res || res.error) return null;
+    var tp = c.P;
+    if ((tp.grad === 'conic' || tp.grad === 'mix') && tp.gShape !== 'step') {   // 見本は回転グラデの扇を減らして軽くする（形と色は同じ）
+      var pieces = (tp.fRest === 'turn' ? 4 : 1) * res.circles.length * tp.nest, gs = Math.max(12, Math.min(tp.gSteps, Math.floor(2400 / pieces)));
+      if (gs < tp.gSteps) tp = Object.assign({}, tp, { gSteps: gs });
+    }
+    return buildArt(res, false, tp, 'c' + i + '-');
+  }
+  function paintCand() {
+    var grid = document.getElementById('candGrid');
+    if (!cands) return;
+    if (grid.children.length !== cands.length) {
+      grid.innerHTML = cands.map(function (c, i) {
+        return '<div class="cand-card" role="option" data-i="' + i + '" aria-selected="false" aria-label="候補 ' + (i + 1) + '" tabindex="-1">' +
+          '<svg xmlns="' + SVGNS + '" aria-hidden="true"></svg><span class="no">' + (i + 1) + '</span>' +
+          '<button type="button" class="sk-mini keep" aria-pressed="false" title="残すを入れると、撒き直しでもこの候補は変わらない">残す</button></div>';
+      }).join('');
+    }
+    var m = Math.max(W, H) * 0.03;
+    Array.prototype.forEach.call(grid.children, function (el, i) {
+      var svg = el.firstElementChild, a = candArt(cands[i], i);
+      svg.setAttribute('viewBox', [-m, -m, W + 2 * m, H + 2 * m].join(' '));
+      svg.textContent = '';
+      if (colorState.bg && colorState.bg !== 'none') svg.appendChild(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: colorState.bg }));
+      if (a) svg.appendChild(a);
+    });
+    paintCandMarks();
+  }
+  /* 選択・残す・「版面へ」の有効だけ更新（見本は描き直さない） */
+  function paintCandMarks() {
+    var grid = document.getElementById('candGrid');
+    Array.prototype.forEach.call(grid.children, function (el, i) {
+      el.setAttribute('aria-selected', String(i === candSel));
+      el.tabIndex = (i === candSel || (candSel < 0 && i === 0)) ? 0 : -1;
+      el.querySelector('.keep').setAttribute('aria-pressed', String(!!cands[i].pinned));
+    });
+    document.getElementById('candApply').disabled = candSel < 0;
+    Array.prototype.forEach.call(document.querySelectorAll('#candKind button'), function (b) {
+      var on = b.dataset.k === candKind;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  function selectCand(i, focus) {
+    candSel = cands && i >= 0 && i < cands.length ? i : -1;
+    paintCandMarks();
+    if (focus && candSel >= 0) document.getElementById('candGrid').children[candSel].focus();
+  }
+  function moveCand(dc, dr) {   // 4列×2行。選択が無ければ 1 枚目
+    if (!candOpen) return;
+    if (candSel < 0) { selectCand(0, true); return; }
+    var c = candSel % 4 + dc, r = ((candSel / 4) | 0) + dr;
+    if (c < 0 || c > 3 || r < 0 || r > 1) return;
+    selectCand(r * 4 + c, true);
+  }
+  function openCand() {
+    selected = []; drawSel(); refreshSelUI();   // シートを開いているあいだは手で直さない
+    if (!cands) cands = newCands(null);
+    candOpen = true; document.getElementById('cand').hidden = false;
+    if (!candKeys) candKeys = Studio.keys({ extra: {   // 開いているあいだだけ矢印・Enter を受ける（閉じたら外す）
+      arrowleft: function () { moveCand(-1, 0); }, arrowright: function () { moveCand(1, 0); }, arrowup: function () { moveCand(0, -1); }, arrowdown: function () { moveCand(0, 1); },
+      enter: function () {
+        var a = document.activeElement;
+        if (a && a.tagName === 'BUTTON') { a.click(); return; }   // ボタンの上の Enter はボタンの操作
+        if (candSel >= 0) applyCand(candSel);
+      }
+    } });
+    paintCand();
+    var t = document.getElementById('candGrid').querySelector('[tabindex="0"]');
+    if (t) t.focus({ preventScroll: true });
+  }
+  function closeCand() {
+    candOpen = false; document.getElementById('cand').hidden = true;
+    if (candKeys) { candKeys.destroy(); candKeys = null; }
+    var cd = document.getElementById('cand');
+    if (document.activeElement && cd.contains(document.activeElement)) document.activeElement.blur();
+  }
+  /* 撒き直す: 残す以外の枚を作り直す。選んでいた枚が作り直されたら選択は外す */
+  function rerollCand() {
+    var prev = cands;
+    cands = newCands(prev);
+    if (candSel >= 0 && prev && cands[candSel] !== prev[candSel]) candSel = -1;
+    paintCand();
+  }
+  function applyCand(i) {
+    var c = cands && cands[i];
+    if (!c) return;
+    flushHist();
+    closeCand();
+    selected = [];
+    applyParamsToState(c.P);
+    render(); pushHistNow();
+    toast('候補 ' + (i + 1) + ' を版面に入れました');
+  }
+  (function () {
+    var grid = document.getElementById('candGrid');
+    grid.addEventListener('click', function (e) {
+      var card = e.target.closest('.cand-card');
+      if (!card) return;
+      var i = +card.dataset.i;
+      if (e.target.closest('.keep')) { cands[i].pinned = !cands[i].pinned; paintCandMarks(); return; }
+      selectCand(i, true);
+    });
+    grid.addEventListener('dblclick', function (e) {
+      var card = e.target.closest('.cand-card');
+      if (!card || e.target.closest('.keep')) return;
+      applyCand(+card.dataset.i);
+    });
+    document.getElementById('candReroll').onclick = rerollCand;
+    document.getElementById('candClose').onclick = closeCand;
+    document.getElementById('candApply').onclick = function () { if (candSel >= 0) applyCand(candSel); };
+    document.getElementById('candKind').addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b || b.dataset.k === candKind) return;
+      candKind = b.dataset.k;
+      rerollCand();
+    });
+  })();
+  updateRows();
+  hist.push(snapshot());
+
+  /* --- 書き出し（§1〜§4・§8） ---------------------------------------------- */
+  function memoText() { return bar ? bar.memoText() : ''; }
+  function fileBase() {
+    var P = currentParams(), main;
+    if (FREE_MODES.indexOf(P.mode) >= 0) main = 'n' + P.n;
+    else if (P.mode === 'hex' || P.mode === 'square') main = 'r' + P.rings;
+    else if (P.mode === 'rings') main = 'm' + P.m + '-r' + P.rings;
+    else if (P.mode === 'steiner') main = 'k' + P.k;
+    else if (P.mode === 'gasket') main = 'g' + P.gn;
+    else main = 'p' + P.p + '-q' + P.q;
+    return Studio.fname(TOOL, P.mode + '-' + main + '-s' + P.seed);
+  }
+  /* キャプションの選択肢の言葉は、パネルの定義（panelSpec）の options の label から引く（手で写さない） */
+  function optLabel(key, value) {
+    for (var i = 0; i < panelSpec.length; i++) {
+      var it = panelSpec[i];
+      if (it.key !== key || !it.options) continue;
+      for (var j = 0; j < it.options.length; j++) if (String(it.options[j].value) === String(value)) return it.options[j].label;
+    }
+  }
+  function specLabel(key) { for (var i = 0; i < panelSpec.length; i++) if (panelSpec[i].key === key) return panelSpec[i].label; }
+  function captionItems(P) {
+    var s = ['並べ方 ' + MODE_LABEL[P.mode]];
+    if (FREE_MODES.indexOf(P.mode) >= 0) {
+      s.push('円の数 ' + P.n + '個');
+      s.push('大きさ ' + optLabel('size', P.size) + '（基準の直径 ' + P.d0 + ' mm' + (P.size === 'int' || P.size === 'pow2' ? '・最大 ' + P.kmax + '倍' : P.size === 'free' ? '・ばらつき ' + P.v.toFixed(2) : '') + '）');
+      s.push('接する円の数 ' + P.touch + '個');
+      if (P.snap > 0) s.push('角度の刻み ' + P.snap + '°');
+      if (P.sym !== 'none') s.push('対称 ' + optLabel('sym', P.sym).replace('回転', '回転 ' + P.symN + '回'));
+    } else if (P.mode === 'hex' || P.mode === 'square') {
+      s.push('基準の直径 ' + P.d0 + ' mm');
+      if (P.mode === 'square' && P.gsize === 'pow2') s.push('大きさ ' + optLabel('gsize', 'pow2') + '（最大 ' + P.kmax + '倍・分ける割合 ' + P.split + '%）');
+      s.push('外形 ' + (P.shape === 'polygon' && P.mode === 'square' ? '正方形' : optLabel('shape', P.shape)));   // 正方格子の「六角形」の外形だけは正方形と書く
+      if (P.shape !== 'frame') s.push('周の数 ' + P.rings + '周');
+      if (P.thin > 0) s.push('間引く ' + P.thin + '%');
+    } else if (P.mode === 'rings') {
+      s.push('1周の円の数 ' + P.m + '個'); s.push('周の数 ' + P.rings + '周'); s.push('基準の直径 ' + P.d0 + ' mm');
+      s.push('中央の円 ' + (P.center ? 'あり' : 'なし'));
+    } else if (P.mode === 'steiner') {
+      s.push('鎖の円の数 ' + P.k + '個'); s.push('ずらし ' + P.shift.toFixed(2)); s.push('回転 ' + P.rot + '°'); s.push('周の数 ' + P.rings + '周');
+    } else if (P.mode === 'gasket') {
+      s.push('最初の円の数 ' + P.gn + '個'); s.push('最小の直径 ' + P.dmin + ' mm');
+    } else {
+      s.push('らせんの腕の数 p=' + P.p + ' q=' + P.q); s.push('最小の直径 ' + P.dmin + ' mm'); s.push('回転 ' + P.rot + '°');
+    }
+    s.push('隙間 ' + P.gap + ' mm' + (P.gap < 0 && (P.mode === 'hex' || P.mode === 'square') && P.shape === 'frame' ? '（合わせる所 ' + optLabel('align', P.align) + '）' : ''));
+    if (P.gap < 0 && P.cut === 'even') s.push('重なり ' + optLabel('cut', 'even'));
+    if (anchorUsed(P) && fitOf(P) === 'cell') s.push('基準点 ' + optLabel('anchor', P.anchor));
+    s.push('形 ' + FORM_LABEL[P.form] + (isHoleF(P.form) || P.form === 'mix' ? '（円環の太さ ' + P.ringW + '%）' : ''));
+    if (ROW_RULES.fAng(P)) s.push('向き ' + P.fAng + '°');
+    if (ROW_RULES.fVar(P)) s.push('向きの変え方 ' + optLabel('fVar', P.fVar));
+    if (P.form === 'mix') s.push('混ぜる形 ' + ['mxC', 'mxR', 'mxH', 'mxQ', 'mxRH', 'mxRQ'].filter(function (k) { return P[k]; }).map(specLabel).join('・'));
+    if (isHalfF(P.form) || isQuarterF(P.form) || P.form === 'mix' || P.fRest !== 'none') s.push('形の大きさ ' + optLabel('fFit', P.fFit));
+    s.push('円の中の空き部分 ' + optLabel('fRest', P.fRest) + (P.fRest === 'turn' ? '（埋める形の色 ' + optLabel('tCol', P.tCol) + '）' : ''));
+    var gk = P.grad !== 'none' && P.grad !== 'pageL' && P.grad !== 'pageR', gx = [];
+    if (gk) {
+      gx.push('色の数 ' + P.gStops + '色');
+      gx.push('変わり方 ' + optLabel('gShape', P.gShape) + (P.gShape === 'step' ? '（段の数 ' + P.gBands + '段）' : ''));
+      if (P.grad !== 'radial') gx.push('グラデの向き ' + optLabel('gRot', P.gRot));
+      gx.push('終わりの色 ' + optLabel('gTo', P.gTo));
+      if ((P.grad === 'conic' || P.grad === 'mix') && P.gShape !== 'step') gx.push('分割の数 ' + P.gSteps + '個');
+      if ((P.grad === 'conic' || P.grad === 'mix') && P.conicOut === 'stroke') gx.push('回転グラデの書き出し ' + optLabel('conicOut', 'stroke'));
+    }
+    s.push('グラデーション ' + GRAD_LABEL[P.grad] + (gk ? '（' + gx.join('・') + '）' : ''));
+    s.push('描き方 ' + optLabel('style', P.style));
+    if (P.sw !== DEF.sw || P.swMode !== DEF.swMode) s.push('線の太さ ' + P.sw + ' mm' + (P.swMode === 'rel' ? '（大きさに合わせる）' : ''));
+    if (P.op < 100) s.push('不透明度 ' + P.op + '%');
+    if (P.blend === 'multiply') s.push('描画モード ' + optLabel('blend', 'multiply'));
+    if (P.nest > 1) s.push('内側に入れる数 ' + P.nest + '重');
+    if (P.sPos !== 'rand') s.push('大きさの並び ' + SPOS_LABEL[P.sPos]);
+    if (P.page !== 'auto') s.push('版面 ' + PAGE_LABEL[P.page] + '（' + dimsOf(P).join(' × ') + ' mm）');
+    if (ROW_RULES.cOrder(P)) s.push('色の当て方 ' + CORDER_LABEL[P.cOrder]);
+    s.push('配色 ' + (P.pal === 'single' ? '単色' : palLabelOf(P.pal))); s.push('種 ' + P.seed);
+    return [s.join(' · ')];
+  }
+  function envParams(P) {
+    var o = {};
+    PKEYS.forEach(function (k) { o[k] = P[k]; });
+    if (P.edits && Object.keys(P.edits).length) o.edits = P.edits;   // 手で直した所（無ければ封筒に入れない＝今までと同じ）
+    o.fill = colorState.fill; o.stroke = colorState.stroke; o.bg = colorState.bg;
+    return o;
+  }
+  function exportMeta() {
+    var P = currentParams();
+    var m = { tool: TOOL, pj: PJ, law: LAW, seed: P.seed, memo: memoText(),
+      toolVersion: TOOL_VERSION, paramsVersion: PARAMS_VERSION, params: envParams(P) };
+    if (bar && bar.captionOn()) m.caption = captionItems(P);
+    return m;
+  }
+  /* 書き出す SVG。幅・高さは mm、viewBox は同じ数値の 0 0 W H */
+  function buildExportSVG(includeBg, res, keepFan) {
+    applyPage();
+    res = res || currentResult().res;
+    var svg = svgEl('svg', { xmlns: SVGNS, viewBox: '0 0 ' + W + ' ' + H, width: W + 'mm', height: H + 'mm' });
+    var art = svgEl('g', { id: 'art' });
+    if (includeBg && colorState.bg && colorState.bg !== 'none') {
+      art.appendChild(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: colorState.bg }));
+    }
+    var drawn = buildArt(res, false, null, '', !keepFan && currentParams().conicOut === 'stroke'), defs = drawn.querySelector(':scope > defs');
+    if (defs) svg.appendChild(defs);   // グラデの定義は書き出しの直下へ（標準の形）
+    art.appendChild(drawn);
+    svg.appendChild(art);
+    return optimizeExportSVG(svg);
+  }
+  function doSvg() {
+    var name = fileBase();
+    Studio.exportSVG(buildExportSVG(true), { name: name, standard: true, meta: exportMeta() });
+    toast(name + '.svg');
+  }
+  /* --- レイヤーグラフィックス（167）の「JSONを開く」で開ける書類（v3）。単位は pt（1 mm = 72/25.4 pt）。
+     書き出す SVG の #art の中の円・path・四角を、描く順に1つずつ図形にする（円弧はベジェに直る）。
+     グラデは grad（塗り）・sgrad（線）に stop ごと持たせ、塗り・線の色は最初の stop の色（167 がグラデを読めるまでは単色） ----- */
+  var PT = 72 / 25.4;
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+  function readGrad(svg, id) {
+    var g = svg.querySelector('[id="' + id + '"]');
+    if (!g) return null;
+    var tag = g.localName, o = {}, num = function (k) { return r3(parseFloat(g.getAttribute(k)) * PT); };
+    if (tag === 'linearGradient') o = { kind: 'linear', x1: num('x1'), y1: num('y1'), x2: num('x2'), y2: num('y2') };
+    else if (tag === 'radialGradient') o = { kind: 'radial', cx: num('cx'), cy: num('cy'), r: num('r'), fx: num('fx'), fy: num('fy') };
+    else return null;
+    o.stops = Array.prototype.map.call(g.querySelectorAll('stop'), function (st) {
+      var op = st.getAttribute('stop-opacity');
+      return { o: r3(parseFloat(st.getAttribute('offset'))), c: hexNorm(st.getAttribute('stop-color')) || '#000000', a: op == null ? 1 : r3(parseFloat(op)) };
+    });
+    return o;
+  }
+  /* svg-in の segs → 図形のアンカー（167 paste.js の nodesOf と同じ。閉じた輪郭で終点が始点に重なる時は1つにまとめる） */
+  function nodesOf(segs, closed) {
+    var first = segs[0], a = first.type === 'L' ? first.a : first.p0, nodes = [{ x: a[0], y: a[1], in: null, out: null }];
+    segs.forEach(function (sg) {
+      if (sg.type === 'L') nodes.push({ x: sg.b[0], y: sg.b[1], in: null, out: null });
+      else { nodes[nodes.length - 1].out = sg.p1; nodes.push({ x: sg.p3[0], y: sg.p3[1], in: sg.p2, out: null }); }
+    });
+    if (closed && nodes.length > 2) {
+      var f = nodes[0], l = nodes[nodes.length - 1];
+      if (Math.hypot(f.x - l.x, f.y - l.y) < 1e-6) { f.in = l.in; nodes.pop(); }
+    }
+    return nodes.map(function (n) {
+      var q = function (p) { return p ? [r3(p[0]), r3(p[1])] : null; };
+      return { x: r3(n.x), y: r3(n.y), in: q(n.in), out: q(n.out) };
+    });
+  }
+  function buildLG() {
+    var svg = buildExportSVG(true, null, true), art = svg.querySelector('#art'), info = {}, n = 0;
+    Array.prototype.slice.call(art.querySelectorAll('rect, circle, path')).forEach(function (el) {
+      if (el.localName === 'rect' && hexNorm(el.getAttribute('fill')) === '#FFFFFF') { el.parentNode.removeChild(el); return; }   // 背景が白の時は四角を入れない
+      var id = 'lg' + (++n), it = {}, opAnc = el.closest('[opacity]');
+      el.setAttribute('id', id);
+      if (opAnc) it.op = parseFloat(opAnc.getAttribute('opacity'));   // 足跡の円のまとまりの不透明度は、中の図形それぞれに持たせる（167 はグループの不透明度と乗算を持てない）
+      [['fill', 'grad'], ['stroke', 'sgrad']].forEach(function (kk) {
+        var m = /^url\(#([^)]+)\)$/.exec(el.getAttribute(kk[0]) || ''), g = m && readGrad(svg, m[1]);
+        if (g) { it[kk[1]] = g; el.setAttribute(kk[0], g.stops[0].c); }
+      });
+      info[id] = it;
+    });
+    var rootDefs = svg.querySelector(':scope > defs');   // 均等に削る時の clipPath（167 の svg-in が凸多角形1個の切り抜きを実際に切る）
+    var text = '<svg xmlns="' + SVGNS + '">' + (rootDefs ? new XMLSerializer().serializeToString(rootDefs) : '') + '<g transform="scale(' + PT + ')">' + new XMLSerializer().serializeToString(art) + '</g></svg>';
+    var r = StudioSvgIn.parse(text), items = [], cpN = 0;
+    r.shapes.forEach(function (sh) {
+      var parts = [], ex = info[sh.id] || {};
+      sh.subpaths.forEach(function (sp) {
+        if (!sp.segs.length) return;
+        var nodes = nodesOf(sp.segs, sp.closed);
+        if (nodes.length >= 2) parts.push({ nodes: nodes, closed: !!sp.closed });
+      });
+      var fill = (sh.fill || 'none').toUpperCase(), stroke = (sh.stroke || 'none').toUpperCase();
+      var cp = fill !== 'NONE' && parts.length > 1 && parts.every(function (q) { return q.closed; }) ? ++cpN : 0;   // 輪郭が2つ以上ある塗りは複合パス
+      parts.forEach(function (q, k) {
+        var it = { id: items.length + 1, closed: q.closed, nodes: q.nodes, fill: fill === 'NONE' ? 'none' : fill, stroke: stroke === 'NONE' ? 'none' : stroke,
+          sw: r3(Math.max(0.001, sh.strokeWidth)), opacity: ex.op != null && isFinite(ex.op) ? ex.op : 1 };
+        if (sh.fillOpacity < 1 - 1e-9) it.fop = r3(sh.fillOpacity);
+        if (sh.strokeOpacity < 1 - 1e-9) it.sop = r3(sh.strokeOpacity);
+        if (cp) it.cp = cp;
+        if (ex.grad && k === 0) it.grad = ex.grad;     // 複合パスは先頭の図形に持たせる
+        if (ex.sgrad) it.sgrad = ex.sgrad;
+        items.push(it);
+      });
+    });
+    return { v: 3, board: { w: r3(W * PT), h: r3(H * PT), size: 'custom', clip: true },
+      layers: [{ id: 1, items: items, steps: [], place: { cell: 280, x: 0, y: 0 }, guides: { v: [], h: [] }, hidden: false, cut: false }],
+      guides: { board: { v: [], h: [] } } };
+  }
+  function exportLG() { return JSON.stringify(buildLG()); }
+
+  /* --- 167 の手順の形で書き出す書類（v3）。元の形（1マス 0〜280・中心 140,140・半径 140）を1つだけ持ち、並べ方・数・大きさ・隙間・種・色の当て方は
+     手順「正円接触」に持たせる（計算は tangent-geom.js で 102 と 167 が同じ）。167 の決まり: 1マス ＝ 100 mm、元の形の座標 ＝ mm × 2.8 ----- */
+  var LG_CELL = 280, LG_K = 0.5522847498307936;
+  /* 中心 (cx,cy)・半径 r の円弧（角度は度・y が下向きなので時計回り）のアンカー。90°ずつに区切ったベジェ */
+  function arcNodes(cx, cy, r, d0, d1) {
+    var n = Math.max(1, Math.ceil(Math.abs(d1 - d0) / 90 - 1e-9)), step = (d1 - d0) / n, k = 4 / 3 * Math.tan(Math.abs(step) * Math.PI / 180 / 4) * (step < 0 ? -1 : 1), nodes = [];
+    for (var j = 0; j <= n; j++) {
+      var t = (d0 + step * j) * Math.PI / 180, ux = Math.cos(t), uy = Math.sin(t);
+      nodes.push({ x: cx + r * ux, y: cy + r * uy, in: j > 0 ? [cx + r * (ux + k * uy), cy + r * (uy - k * ux)] : null, out: j < n ? [cx + r * (ux - k * uy), cy + r * (uy + k * ux)] : null });
+    }
+    return nodes;
+  }
+  function circleNodes(cx, cy, r) {   // 閉じた円（4アンカー）。最後の弧の終点は始点と同じなので1つにまとめる
+    var nodes = arcNodes(cx, cy, r, 0, 360), last = nodes.pop();
+    nodes[0].in = last.in;
+    return nodes;
+  }
+  function roundNodes(nodes) {
+    var q = function (p) { return p ? [r3(p[0]), r3(p[1])] : null; };
+    return nodes.map(function (n) { return { x: r3(n.x), y: r3(n.y), in: q(n.in), out: q(n.out) }; });
+  }
+  /* 足跡の円（1マスに内接）に描く形1つぶんの図形（向き 0°）。fit が cell の時は 升目いっぱい（shapeGeom と同じ） */
+  function lgFormShapes(form, ringFrac, fit) {
+    var c = LG_CELL / 2, r = LG_CELL / 2, out = [];
+    if (form === 'ring') {
+      out.push({ closed: true, nodes: circleNodes(c, c, r), cp: 1 });
+      out.push({ closed: true, nodes: circleNodes(c, c, r * (1 - ringFrac)), cp: 1 });
+      return out;
+    }
+    if (form === 'half') {
+      var hx = fit === 'cell' ? c - r : c;   // 升目いっぱい: 直線の辺を左の辺（x=0）に置き、半径はそのまま
+      out.push({ closed: true, nodes: arcNodes(hx, c, r, -90, 90), cp: 0 });
+      return out;
+    }
+    if (form === 'rhalf') {   // 外の弧 → 直線 → 内の弧（逆向き）→ 閉じる（1つの閉じた図形）
+      var rx = fit === 'cell' ? c - r : c;
+      out.push({ closed: true, nodes: arcNodes(rx, c, r, -90, 90).concat(arcNodes(rx, c, r * (1 - ringFrac), 90, -90)), cp: 0 });
+      return out;
+    }
+    if (form === 'rquarter') {
+      var sx = fit === 'cell' ? 0 : c, sr = fit === 'cell' ? 2 * r : r;
+      out.push({ closed: true, nodes: arcNodes(sx, sx, sr, 0, 90).concat(arcNodes(sx, sx, sr * (1 - ringFrac), 90, 0)), cp: 0 });
+      return out;
+    }
+    if (form === 'quarter') {
+      var qx = fit === 'cell' ? 0 : c, qy = fit === 'cell' ? 0 : c, qr = fit === 'cell' ? 2 * r : r, arc = arcNodes(qx, qy, qr, 0, 90);
+      out.push({ closed: true, nodes: [{ x: qx, y: qy, in: null, out: null }].concat(arc), cp: 0 });
+      return out;
+    }
+    out.push({ closed: true, nodes: circleNodes(c, c, r), cp: 0 });
+    return out;
+  }
+  function buildLGSteps() {
+    var P = currentParams(), pal = palColors(P.pal), ringFrac = P.ringW / 100, outline = P.style === 'line';
+    /* 混ぜる時は、混ぜる形のうち最初に選ばれている形（167 の手順では形を円ごとに変えられない） */
+    var form = P.form;
+    if (form === 'mix') {
+      form = 'circle';
+      for (var fi = 0; fi < FORMS4.length; fi++) if ([P.mxC, P.mxR, P.mxH, P.mxQ, P.mxRH, P.mxRQ][fi]) { form = FORMS4[fi]; break; }
+    }
+    var fit = P.fRest === 'turn' ? 'inside' : P.fFit, col = pal ? pal[0] : (outline ? colorState.stroke : colorState.fill);
+    var shapes = lgFormShapes(form, ringFrac, fit), items = [];
+    shapes.forEach(function (sh, k) {
+      var it = { id: k + 1, closed: sh.closed, nodes: roundNodes(sh.nodes), fill: outline ? 'none' : String(col).toUpperCase(), stroke: outline ? String(col).toUpperCase() : 'none',
+        sw: r3(Math.max(0.001, P.sw * 2.8)), opacity: r3(P.op / 100) };
+      if (sh.cp) it.cp = sh.cp;
+      items.push(it);
+    });
+    var steps = [], id = 0;
+    function add(type, p) { steps.push({ id: ++id, type: type, on: true, p: p }); return id; }
+    var vary = { dx: 0, dy: 0, rot: 0, scale: 100, ddx: 0, ddy: 0, drot: 0, dscale: 100 };   // 167 の Steps.defaults の増減（VARY0）
+    if (P.fRest === 'turn' && (isQuarterF(form) || isHalfF(form))) {
+      add('rotate', Object.assign({ n: isQuarterF(form) ? 4 : 2, pivot: 'c', adv: 0, each: false }, vary));   // 167 の回転の基準点はマス全体（0〜280）。中央 (140,140) が元の形の円の中心
+    }
+    if (P.nest >= 2) add('repeat', Object.assign({ n: P.nest, pivot: 'c', adv: 0, each: false }, vary, { rot: 0, scale: Math.round(100 * (P.nest - 1) / P.nest) }));
+    var tp = {};
+    ['mode', 'n', 'size', 'd0', 'kmax', 'v', 'touch', 'snap', 'sym', 'symN', 'shape', 'rings', 'thin', 'm', 'center', 'k', 'shift', 'rot', 'gn', 'dmin', 'p', 'q', 'gsize', 'split', 'gap', 'align', 'sPos', 'seed', 'fAng', 'fVar', 'form', 'cOrder', 'cSeed', 'mxC', 'mxR', 'mxH', 'mxQ', 'mxRH', 'mxRQ', 'fFit'].forEach(function (k) { tp[k] = P[k]; });
+    tp.pw = W; tp.ph = H;
+    var tid = add('tangent', tp);
+    if (pal) {
+      var g = P.grad, cp = { mode: g === 'none' ? 'list' : 'grad', target: outline ? 'stroke' : 'fill', colors: pal.slice(), of: tid, by: 'order', cycle: false, shift: 0, inner: 'flat', angle: 0, spread: 30, opA: 100, opB: 100, per: 'copy', a: '#0044CC', b: '#F85F32' };
+      if (g === 'radial' || g === 'pageR') cp.inner = 'radial';
+      else if (g !== 'none') { cp.inner = 'linear'; cp.angle = ((P.fAng % 360) + 360) % 360; }
+      add('color', cp);
+    }
+    return { v: 3, board: { w: r3(W * PT), h: r3(H * PT), size: 'custom', clip: true },
+      layers: [{ id: 1, items: items, steps: steps, place: { cell: 100 * PT, x: 0, y: 0 }, guides: { v: [], h: [] }, hidden: false, cut: false }],
+      guides: { board: { v: [], h: [] } } };
+  }
+  function exportLGSteps() { return JSON.stringify(buildLGSteps()); }
+  /* buildLGSteps（167 へ渡す JSON）が運べない設定のうち、今使っている物の欄の名前（画面の言葉そのまま）。
+     運べる物（円の並び・形・大きさ・隙間・線の太さ・色の並び・単純な線形・放射のグラデーション・外形・版面）は入れない */
+  function lgDropped() {
+    var P = currentParams(), out = [];
+    if (P.nest >= 2) out.push(specLabel('nest'));   // 手順「くり返し」で近似するだけ（縮み方・色の渡り方が 102 と違う）
+    /* 不透明度は運べる（図形の opacity として入る）＝知らせに入れない（2026-12-02 指揮者の検査の誤りを直した） */
+    if (P.blend !== 'normal') out.push(specLabel('blend'));
+    if (P.gap < 0 && P.cut === 'even') out.push(specLabel('cut'));
+    if (anchorUsed(P) && fitOf(P) === 'cell') out.push(specLabel('anchor'));
+    if (P.swMode === 'rel') out.push(specLabel('swMode'));
+    if (P.fRest === 'next') out.push(specLabel('fRest'));
+    if (P.grad === 'conic' || P.grad === 'mix') out.push(specLabel('grad'));   // 回転は 167 の色の手順に無い（線形になる）
+    return out;
+  }
+  function doJson() {
+    var name = fileBase(), dropped = lgDropped();
+    Studio.dl(new Blob([exportLGSteps()], { type: 'application/json' }), name + '.json');
+    if (dropped.length) Studio.toast(name + '.json　layer graphics に入らない設定: ' + dropped.join('・'), { sticky: true });   // 運べない設定を使っている時だけ、今の知らせの後ろに 1 行足す
+    else toast(name + '.json');
+  }
+  function doCopy() {
+    var text = Studio.serializeSVG(buildExportSVG(false), { standard: true, meta: exportMeta() });   // §8 COPY-01: 地色を含めない
+    Studio.copySVG(text).then(function (result) { toast(Studio.copyResultMessage(result)); })
+      .catch(function () { toast('コピーできませんでした。「SVG」でファイルとして渡してください', { kind: 'error', sticky: true }); });
+  }
+  var ICON_DOWNLOAD = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M9.50095 3.64935C9.66036 3.48994 9.87656 3.40039 10.102 3.40039H18.7484C19.2179 3.40039 19.5984 3.78095 19.5984 4.25039V19.7504C19.5984 20.2198 19.2179 20.6004 18.7484 20.6004H5.24844C4.77899 20.6004 4.39844 20.2198 4.39844 19.7504V9.10394C4.39844 8.87851 4.48799 8.66231 4.6474 8.5029L9.50095 3.64935ZM10.247 4.60039L5.59844 9.24892V19.4004H18.3984V4.60039H10.247ZM5.4962 9.35116L5.49592 9.35143L5.24844 9.10394L5.49592 9.35143C5.49602 9.35134 5.49611 9.35125 5.4962 9.35116ZM10.3492 4.49816C10.3493 4.49807 10.3494 4.49797 10.3495 4.49788L10.102 4.25039L10.3495 4.49788L10.3492 4.49816ZM11.3983 13.5522L9.60457 11.7584L8.75604 12.607L11.3967 15.2477C11.7287 15.5796 12.2669 15.5796 12.5988 15.2477L15.2391 12.6074L14.3906 11.7588L12.5983 13.5511L12.5979 9.00009L11.3979 9.00019L11.3983 13.5522Z" fill="currentColor"/></svg>';
+  var bar = Studio.appBar('#bar', {
+    name: '正円接触パターン',
+    theme: false,
+    onCopy: doCopy, onSvg: doSvg,
+    extra: [{ label: 'JSON', onClick: doJson, id: 'json', title: 'レイヤーグラフィックスの「JSONを開く」で開ける書類を書き出す' }],
+    copyLabel: 'コピー',
+    svgLabel: 'SVG', svgTitle: 'SVGを書き出し', svgAriaLabel: 'SVGを書き出し', svgIcon: ICON_DOWNLOAD
+  });
+
+  /* 動かない図なので motion:false（再生・A/B・秒数なし。「映像」の代わりに「PNG」）。 */
+  var sb = Studio.stageBar('#bar', {
+    motion: false,
+    onSize: function (w, h, key) { setFrame(w, h, key); render(); },
+    colors: [
+      { key: 'fill', label: '塗り', value: colorState.fill },
+      { key: 'stroke', label: '線', value: colorState.stroke },
+      { key: 'bg', label: '背景', value: colorState.bg }
+    ],
+    palettes: true,
+    onColorChange: function (key, c) { colorState[key] = c; render(); pushHist(); },
+    getParams: motionParams,
+    integerKeys: ['n', 'd0', 'kmax', 'touch', 'symN', 'rings', 'thin', 'm', 'k', 'gn', 'p', 'q', 'split', 'ringW', 'fAng', 'gSteps', 'gStops', 'gBands', 'op', 'nest', 'pw', 'ph'],
+    apply: applyMotionParams,
+    frame: frameForExport,
+    meta: exportMeta
+  });
+  render();
+
+  function motionParams() { return envParams(currentParams()); }
+  function applyMotionParams(p) { applyParamsToState(p, true); render(); }
+  function frameForExport(ctx) {
+    if (!ctx.params) return Studio.serializeSVG(buildExportSVG(true, null, true), { standard: true });   // 動画の1コマは画像にするので、回転グラデは扇のまま
+    var before = snapshot();
+    applyParamsToState(ctx.params, true);
+    var text = Studio.serializeSVG(buildExportSVG(true, null, true), { standard: true });
+    applyParamsToState(before.p, true); applyPage();
+    return text;
+  }
+
+  /* --- 書き出したSVGを戻すと、その設定で開き直す（§1） ---------------------------- */
+  var HEX = /^(none|#[0-9a-f]{6})$/i;
+  function isInt(v, lo, hi) { return Number.isInteger(v) && v >= lo && v <= hi; }
+  function isNum(v, lo, hi) { return typeof v === 'number' && v >= lo && v <= hi; }
+  var restoreContract = {
+    tool: TOOL, toolVersion: TOOL_VERSION, paramsVersion: PARAMS_VERSION,
+    legacy: { toolVersion: '0.2.0', paramsVersion: 1 },
+    /* 旧版を今の形に直す。paramsVersion 1（mode・n・v・pal・style・init・色・種）と 2（形・グラデーション・配色の当て方・2倍4倍が無い版）。新しい値は既定値 */
+    migrate: function (env) {
+      var next = JSON.parse(JSON.stringify(env)), old = next.params || {};
+      if (next.paramsVersion === 1) {
+        var np = {};
+        PKEYS.forEach(function (k) { np[k] = DEF[k]; });
+        ['mode', 'seed', 'n', 'v', 'pal', 'style'].forEach(function (k) { if (old[k] !== undefined) np[k] = old[k]; });
+        np.size = 'free';
+        if (old.init === true) Object.keys(INIT_SHAPE).forEach(function (k) { np[k] = INIT_SHAPE[k]; });
+        ['fill', 'stroke', 'bg'].forEach(function (k) { np[k] = old[k]; });
+        next.params = np;
+      }
+      if (next.params) Object.keys(ADDED_KEYS).forEach(function (ver) {   // その版より前の書き出しなら、その版で増えた値を既定値で補う
+        if (next.paramsVersion < +ver) ADDED_KEYS[ver].forEach(function (k) { if (next.params[k] === undefined) next.params[k] = DEF[k]; });
+      });
+      if (next.params && next.params.mxRH === undefined) next.params.mxRH = DEF.mxRH;      // v0.15.0 で増えた混ぜる形（円環の半円・円環の4分の1円。無い版は外れ＝今までの絵）
+      if (next.params && next.params.mxRQ === undefined) next.params.mxRQ = DEF.mxRQ;
+      if (next.params && next.params.cSeed === undefined) next.params.cSeed = DEF.cSeed;   // v0.9.0 で増えた色の種
+      if (next.params && next.params.cut === undefined) next.params.cut = DEF.cut;         // v0.16.0 で増えた重なり（無い版は重ねる＝今までの絵）
+      if (next.params && (next.params.anchor === undefined || next.params.anchor === 'edge')) next.params.anchor = DEF.anchor;     // v0.17.0 で増えた基準点（無い版・v0.17〜0.19 の edge は 右回りの端）
+      if (next.params && (next.params.conicOut === undefined || (next.paramsVersion < 8 && next.params.conicOut === 'wedge'))) next.params.conicOut = DEF.conicOut;   // v0.18.0 で増えた回転グラデの書き出し。v8（0.24.0）で既定が 線に沿って になり、前の版の 扇 も 線に沿って へ直す（扇を選び直すことはできる）
+      if (next.params && next.params.align === undefined) next.params.align = DEF.align;   // v0.11.0 で増えた合わせる所
+      if (next.params && next.params.pal !== undefined) { var pid = palNorm(next.params.pal); if (pid !== null) next.params.pal = pid; }   // v7: 配色の値が台帳の id（直せない値はそのまま残して validate が断る）
+      if (next.params) next.params.edits = sanitizeEdits(next.params.edits);               // v0.14.0 で増えた手で直した所（無い・壊れていたら {}）
+      next.toolVersion = TOOL_VERSION; next.paramsVersion = PARAMS_VERSION;
+      return next;
+    },
+    validate: function (p) {
+      if (MODES.indexOf(p.mode) < 0) return '並べ方の値が不正です';
+      if (!isInt(p.seed, 0, 4294967295)) return '種が範囲外です';
+      if (!isInt(p.n, 3, 400)) return '円の数が範囲外です';
+      if (SIZES.indexOf(p.size) < 0) return '大きさの値が不正です';
+      if (!isInt(p.d0, 2, 100)) return '基準の直径が範囲外です';
+      if (!isInt(p.kmax, 2, 8)) return '最大の倍率が範囲外です';
+      if (!isNum(p.v, 0, 1)) return 'ばらつきが範囲外です';
+      if (!isInt(p.touch, 1, 3)) return '接する円の数が範囲外です';
+      if (SNAPS.indexOf(p.snap) < 0) return '角度の刻みの値が不正です';
+      if (SYMS.indexOf(p.sym) < 0) return '対称の値が不正です';
+      if (!isInt(p.symN, 2, 12)) return '回転の数が範囲外です';
+      if (SHAPES.indexOf(p.shape) < 0) return '外形の値が不正です';
+      if (!isInt(p.rings, 1, 20)) return '周の数が範囲外です';
+      if (!isInt(p.thin, 0, 80)) return '間引くが範囲外です';
+      if (!isInt(p.m, 3, 36)) return '1周の円の数が範囲外です';
+      if (typeof p.center !== 'boolean') return '中央の円の値が不正です';
+      if (!isInt(p.k, 3, 30)) return '鎖の円の数が範囲外です';
+      if (!isNum(p.shift, 0, 0.9)) return 'ずらしが範囲外です';
+      if (!isNum(p.rot, 0, 360)) return '回転が範囲外です';
+      if (!isInt(p.gn, 2, 12)) return '最初の円の数が範囲外です';
+      if (!isNum(p.dmin, 0.5, 20)) return '最小の直径が範囲外です';
+      if (!isInt(p.p, 2, 20) || !isInt(p.q, 2, 40)) return 'らせんの腕の数が範囲外です';
+      if (STYLES.indexOf(p.style) < 0) return '描き方の値が不正です';
+      var palId = palNorm(p.pal);
+      if (palId === null) return '配色の値が不正です';
+      p.pal = palId;   // 前の値が残っていても台帳の id に直す
+      if (GSIZES.indexOf(p.gsize) < 0) return '正方格子の大きさの値が不正です';
+      if (!isInt(p.split, 0, 100)) return '分ける割合が範囲外です';
+      if (FORMS.indexOf(p.form) < 0) return '形の値が不正です';
+      if (!isNum(p.gap, -20, 20)) return '隙間が範囲外です';
+      for (var mk of ['mxC', 'mxR', 'mxH', 'mxQ', 'mxRH', 'mxRQ']) if (typeof p[mk] !== 'boolean') return '混ぜる形の値が不正です';
+      if (FFITS.indexOf(p.fFit) < 0) return '形の大きさの値が不正です';
+      if (FRESTS.indexOf(p.fRest) < 0) return '円の中の空き部分の値が不正です';
+      if (!isInt(p.ringW, 5, 90)) return '円環の太さが範囲外です';
+      if (!isNum(p.fAng, 0, 360)) return '向きが範囲外です';
+      if (FVARS.indexOf(p.fVar) < 0) return '向きの変え方の値が不正です';
+      if (GRADS.indexOf(p.grad) < 0) return 'グラデーションの値が不正です';
+      if (GTOS.indexOf(p.gTo) < 0) return '終わりの色の値が不正です';
+      if (!isInt(p.gSteps, 12, 180)) return '分割の数が範囲外です';
+      if (CORDERS.indexOf(p.cOrder) < 0) return '色の当て方の値が不正です';
+      if (!isInt(p.gStops, 2, 6)) return '色の数が範囲外です';
+      if (GSHAPES.indexOf(p.gShape) < 0) return '変わり方の値が不正です';
+      if (!isInt(p.gBands, 2, 12)) return '段の数が範囲外です';
+      if (GROTS.indexOf(p.gRot) < 0) return 'グラデの向きの値が不正です';
+      if (TCOLS.indexOf(p.tCol) < 0) return '埋める形の色の値が不正です';
+      if (!isInt(p.cSeed, 0, 4294967295)) return '色の種が範囲外です';
+      if (ALIGNS.indexOf(p.align) < 0) return '合わせる所の値が不正です';
+      if (CUTS.indexOf(p.cut) < 0) return '重なりの値が不正です';
+      if (p.anchor === 'edge') p.anchor = 'cw';   // v0.17〜0.19 の 形の角・辺 は 右回りの端（版が同じでも読み替える）
+      if (ANCHORS.indexOf(p.anchor) < 0) return '基準点の値が不正です';
+      if (CONIC_OUTS.indexOf(p.conicOut) < 0) return '回転グラデの書き出しの値が不正です';
+      if (!isNum(p.sw, 0.1, 10)) return '線の太さが範囲外です';
+      if (SWMODES.indexOf(p.swMode) < 0) return '線の太さの決め方の値が不正です';
+      if (!isInt(p.op, 10, 100)) return '不透明度が範囲外です';
+      if (BLENDS.indexOf(p.blend) < 0) return '描画モードの値が不正です';
+      if (!isInt(p.nest, 1, 5)) return '内側に入れる数が範囲外です';
+      if (SPOSS.indexOf(p.sPos) < 0) return '大きさの並びの値が不正です';
+      if (PAGES.indexOf(p.page) < 0) return '版面の値が不正です';
+      if (!isInt(p.pw, 50, 1000) || !isInt(p.ph, 50, 1000)) return '版面の幅・高さが範囲外です';
+      for (var c of ['fill', 'stroke', 'bg']) if (typeof p[c] !== 'string' || !HEX.test(p[c])) return c + 'の色が不正です';
+      p.edits = sanitizeEdits(p.edits);   // 手で直した所の形を確かめる（壊れていたら {} にして続ける）
+      return true;
+    }
+  };
+  function restoreSettings(env) {
+    var next = Studio.prepareRestore(env, restoreContract);
+    var before = snapshot();
+    clearTimeout(pushHist._t); hist.push(before);
+    try {
+      applyParamsToState(next.params, true);
+      ['fill', 'stroke', 'bg'].forEach(function (k) { sb.colors.set(k, colorState[k]); });
+      bar.setMemo(next.memo || ''); render();
+    } catch (error) { applyState(before); throw error; }
+    hist.push(snapshot());
+  }
+  Studio.onDropSVG(document.body, function (env, file, result) {
+    if (env && env.tool === TOOL) {
+      try { restoreSettings(env); toast('設定を戻しました（' + (env.date || '日時不明') + '）'); }
+      catch (error) { toast(error.message, { kind: 'error', sticky: true }); }
+      return;
+    }
+    if (!env && result && result.status === 'unsupported' && file) {
+      /* 封筒の studio 欄が無い古い書き出しは、中身が当ツールのものなら補って読む */
+      var fr = new FileReader();
+      fr.onload = function () {
+        try {
+          var doc = new DOMParser().parseFromString(String(fr.result), 'image/svg+xml');
+          var md = Array.prototype.filter.call(doc.getElementsByTagNameNS('*', 'metadata'), function (n) { return n.getAttribute('id') === 'studio'; })[0];
+          var obj = md ? JSON.parse(md.textContent) : null;
+          if (obj && obj.tool === TOOL && obj.studio === undefined && obj.params && typeof obj.params === 'object') {
+            obj.studio = 1;
+            restoreSettings(obj); toast('設定を戻しました（' + (obj.date || '日時不明') + '）');
+          } else toast('このツールが書き出したSVGだけ設定を戻せます', { kind: 'error', sticky: true });
+        } catch (error) { toast(error.message, { kind: 'error', sticky: true }); }
+      };
+      fr.readAsText(file);
+      return;
+    }
+    if (result && result.status && result.status !== 'missing' && result.status !== 'ok' && result.status !== 'unsupported' && result.status !== 'invalid') {
+      toast(result.message, { kind: 'error', sticky: true }); return;
+    }
+    toast('このツールが書き出したSVGだけ設定を戻せます', { kind: 'error', sticky: true });
+  });
+
+  /* URL の ?open=<同じサーバーの SVG の場所> で、その SVG（このツールの書き出し）の設定を開く。落とした時と同じ戻し方（2026-11-29） */
+  (function () {
+    var q = null;
+    try { q = new URLSearchParams(location.search).get('open'); } catch (e) { q = null; }
+    if (!q || /^[a-z]+:/i.test(q) || q.indexOf('//') === 0) return;   // 同じサーバーの相対の場所だけ
+    fetch(q, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); }).then(function (t) {
+      var doc = new DOMParser().parseFromString(t, 'image/svg+xml');
+      var md = Array.prototype.filter.call(doc.getElementsByTagNameNS('*', 'metadata'), function (n) { return n.getAttribute('id') === 'studio'; })[0];
+      var env = md ? JSON.parse(md.textContent) : null;
+      if (!env || env.tool !== TOOL) throw new Error('このツールの書き出しではありません');
+      restoreSettings(env); toast('設定を戻しました（' + (env.date || '日時不明') + '）');
+    }).catch(function (e) { toast('開けませんでした: ' + q + '（' + e.message + '）', { kind: 'error', sticky: true }); });
+  })();
+
+  /* --- ショートカット（§7・KEY-00: Studio.keys に集約）。動きも貼り付ける入力も無いので Space・⌘V は持たない -- */
+  Studio.keys({
+    history: hist, apply: applyState,
+    copy: doCopy,
+    outline: function () { drawing.classList.toggle('outline'); },
+    reseed: reseed,
+    selectAll: function () { if (candOpen) return; var ids = Object.keys(lastAsgOf).map(Number).filter(function (i) { return !(editsState[i] && editsState[i].del); }); if (ids.length) setSelected(ids); },   // ⌘A 版面の円を全部選ぶ（Delete で消す・⌘Z で戻る）
+    del: function () { if (selected.length && !candOpen) selDel(); },
+    extra: {   // R: 候補のシートを開いているあいだは残す以外を撒き直す
+      r: function () { candOpen ? rerollCand() : randomAllNew(); },
+      'shift+r': function () { candOpen ? rerollCand() : randomSameNew(); }
+    },
+    toggleColorTarget: function () {
+      sb.colors.setTarget(sb.colors.getTarget() === 'fill' ? 'stroke' : 'fill');
+    },
+    swapFillStroke: function () {
+      var f = colorState.fill; colorState.fill = colorState.stroke; colorState.stroke = f;
+      sb.colors.set('fill', colorState.fill); sb.colors.set('stroke', colorState.stroke);
+      render(); pushHistNow();
+    },
+    escSteps: [
+      sb.closeDialog,
+      function () { if (!candOpen) return false; closeCand(); return true; },
+      function () { if (!selected.length) return false; setSelected([]); return true; }
+    ]
+  });
+
+  /* --- 検査用の口（check_geometry.py が使う）。画面の操作と同じ経路で動く ---------------- */
+  window.__tangent = {
+    generate: function (p) { return generate(Object.assign({}, DEF, p || {})); },
+    set: function (p) {
+      applyParamsToState(p || {});
+      render(); pushHistNow();
+    },
+    params: function () { return currentParams(); },
+    captionItems: function () { return captionItems(currentParams()); },
+    randomAll: function (s) { randomAll(s); },
+    randomSame: function (s) { randomAll(s, true); },
+    randomColor: function (s, keepPal) { randomColor(s, keepPal); },
+    locks: function () { return locks.slice(); },
+    candParams: function (k) { var c = cands && cands[k]; return c ? JSON.parse(JSON.stringify(c.P)) : null; },
+    selected: function () { return selected.slice(); },
+    clearEdits: clearEdits,
+    exportLG: exportLG,
+    exportLGSteps: exportLGSteps,
+    lgDropped: lgDropped,
+    exportText: function () { return Studio.serializeSVG(buildExportSVG(true), { standard: true, meta: exportMeta() }); },
+    restore: function (env) { restoreSettings(env); }   // 検査用（check_v24）: 書き出しを戻した時と同じ道
+  };
+})();
+</script>
+<script src="_ext/000_kit/studio-vault.js?v=e272fbb8"></script>
+<script src="_ext/000_kit/studio-mobile.js?v=679408df"></script>
+<script>
+/* studio-apps: オフライン用の登録。https か localhost の時だけ動く */
+(function(){
+  if(!('serviceWorker' in navigator)) return;
+  if(!(location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) return;
+  navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; })
+    .then(function(){
+      console.info('studio-apps: オフライン準備完了');
+      if(navigator.storage && navigator.storage.persist){
+        navigator.storage.persist().then(function(ok){ console.info('studio-apps: 永続化 ' + (ok ? '許可' : '未許可')); });
+      }
+    })
+    .catch(function(err){ console.info('studio-apps: オフライン準備に失敗', err); });
+})();
+</script>
+<style>
+/* 新しい版の帯（TAB-02・全アプリ共通。mobile:false の画面にも出る。値が無い画面でも読める色をフォールバックに持つ） */
+.sm-update{position:fixed;left:0;right:0;top:0;z-index:450;display:flex;align-items:center;gap:8px;box-sizing:border-box;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;color:var(--t-paper,#fff);background:var(--t-ink,#000);font:600 13px/1.4 var(--font,system-ui,sans-serif)}
+.sm-update-text{flex:1}
+.sm-update button{flex:none;min-width:72px;min-height:44px;padding:0 12px;border-radius:var(--t-radius,4px);font:600 13px/1.2 var(--font,system-ui,sans-serif);cursor:pointer;touch-action:manipulation}
+.sm-update .sm-update-go{color:var(--t-ink,#000);background:var(--t-paper,#fff);border:1px solid var(--t-paper,#fff)}
+.sm-update .sm-update-later{color:var(--t-paper,#fff);background:transparent;border:1px solid var(--t-paper,#fff)}
+</style>
+<script>
+/* studio-apps: 新しい版が届いたら、上端に「新しい版があります［更新］」の帯を出す（押すと読み直す）。
+   ホーム画面のアプリは開き直さずに戻ってくるので、前面に戻るたびに新版を確かめる。初回の取り込み（まだ管理されていない画面）では出さない */
+(function(){
+  if(!('serviceWorker' in navigator)) return;
+  function el(tag, cls, text){ var e = document.createElement(tag); e.className = cls; if(text) e.textContent = text; return e; }
+  function showUpdate(){
+    if(document.querySelector('.sm-update')) return;
+    var bar = el('div', 'sm-update'); bar.setAttribute('role', 'status');
+    var go = el('button', 'sm-update-go', '更新'); go.type = 'button'; go.setAttribute('aria-label', '新しい版に読み直す');
+    var later = el('button', 'sm-update-later', '閉じる'); later.type = 'button';
+    go.addEventListener('click', function(){ location.reload(); });
+    later.addEventListener('click', function(){ bar.remove(); });
+    bar.appendChild(el('span', 'sm-update-text', '新しい版があります')); bar.appendChild(go); bar.appendChild(later);
+    document.body.appendChild(bar);
+    try { window.dispatchEvent(new CustomEvent('studio-update-ready')); } catch(e) {}
+  }
+  var hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', function(){ if(hadController) showUpdate(); hadController = true; });
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState !== 'visible' || !navigator.serviceWorker.getRegistration) return;
+    navigator.serviceWorker.getRegistration().then(function(r){ if(r) return r.update(); }).catch(function(){});
+  });
+})();
+</script>
+</body>
+</html>

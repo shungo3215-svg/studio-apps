@@ -1,0 +1,955 @@
+<!doctype html>
+<html data-sm-build="3d31e68・2026-12-05 19:35" lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio-spec" content="type:描いて増やす;features:svg,numeric,random,color">
+<link rel="stylesheet" href="_ext/000_kit/studio2.css?v=0.8.4">
+<link rel="stylesheet" href="tablet.css?v=0.5.0">
+<script src="tablet.js?v=0.5.0"></script>
+<title>筆で描く</title>
+<style>
+/* 独自CSSは最小限（006_ツールの規格 §6）。盤面の縦寸法・⌘Y のアウトライン表示・描く時の指の扱いだけ。 */
+#board{ position:relative; width:100%; height:70vh; max-height:760px; min-height:360px; display:flex; flex-direction:column; }
+#drawing{ flex:1 1 auto; min-height:0; width:100%; display:block; touch-action:none; cursor:crosshair; user-select:none; -webkit-user-select:none; }
+#drawing.outline #art *{ fill:none!important; stroke:#000!important; stroke-width:1px!important; vector-effect:non-scaling-stroke; }
+/* 自分の筆を作る欄（見本の図形・名前の入力）だけ。ほかの行は kit の部品のまま */
+.mb-prev{ height:72px; margin:var(--sp-xs,4px) 0; border:1px solid var(--outlineBright,#ddd); background:#fff; }
+.mb-prev svg{ width:100%; height:100%; display:block; }
+.mb-name{ text-align:left; font-family:inherit; }
+</style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+</head>
+<body data-frame="tool">
+
+<header id="bar"></header>
+
+<div id="main">
+  <div id="stage">
+    <div id="board">
+      <svg id="drawing" viewBox="-352 -352 704 704" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="筆で描く版面"></svg>
+    </div>
+  </div>
+  <aside id="panel" class="studio-panel"></aside>
+</div>
+
+<script src="_ext/000_kit/studio-kit.js?v=0.8.4"></script>
+<script src="_ext/000_kit/svg-in.js?v=0.8.4"></script>
+<script src="brush.js?v=0.5.0"></script>
+<script>
+/* ==========================================================================
+   筆で描く（fude-draw）v0.1。版面をなぞると筆の線が描け、描いた順と時刻のまま再生・映像にできる。
+   形の計算は brush.js が持つ（冒頭コメントが正本）。ここは画面・なぞり・書き出しだけ。
+   ========================================================================== */
+var SVGNS = 'http://www.w3.org/2000/svg';
+var drawing = document.getElementById('drawing');
+var TOOL = 'fude-draw';
+var PJ = '筆で描く';
+var LAW = 'なぞった点と時刻から、速いほど細く・入りと抜きで先が細り・かすれで毛の筋に割れる筆の輪郭を塗りで作り、描いた順の時刻のまま伸ばして再生する';
+var TOOL_VERSION = '0.5.0', PARAMS_VERSION = 1;
+var toast = Studio.toast;
+var WORLD_SIDE = 640;     // 版面の短辺（世界座標）
+var HEX = /^(none|#[0-9a-fA-F]{6})$/;
+var SETTING_KEYS = ['width', 'speed', 'enter', 'exit', 'kasure', 'bristles', 'flat', 'angle', 'swell', 'smooth', 'pressure', 'rough'];
+var CUSTOM_KEYS = Brush.CUSTOM_KEYS;                       // 自分の筆の数値（散布: サイズ・間隔・回転・回転の基準 / アート: 幅・方向）
+var ALL_KEYS = SETTING_KEYS.concat(CUSTOM_KEYS);
+var DEF = Brush.defaults();
+var BRUSH_CUSTOM = 'custom';
+var MY = 'my:';                                           // 自分の筆の id の頭（線の brush・パネルの筆の欄の値）
+var SAVE_KEY = 'brush-draw/autosave';                     // 自動保存（線・線ごとの筆・設定）。localStorage の鍵はこの 1 つ
+var LIB_KEY = 'brush-draw/my-brushes';                    // 保存した自分の筆の一覧（絵とは別。「全部消す」でも消えない）
+var pen = { brush: 'standard', v: cloneV(Brush.brushValues('standard')), cb: null };   // 次に描く線の筆（選んだ筆と数値・自分の筆なら cb）。数値を直接変えたら brush は 'custom'
+var sel = {};                                                         // 選んでいる線（id → true）
+function cloneV(v) { var o = {}; ALL_KEYS.forEach(function (k) { o[k] = v[k] != null ? v[k] : DEF[k]; }); return o; }
+/* --- 自分の筆。reg = 今の画面で使う筆の定義（id → 定義）、lib = 保存した筆の一覧、draft = 読み込んだばかりでまだ保存していない筆 --- */
+var reg = {}, lib = [], draft = null;
+function defOf(brushId) { return typeof brushId === 'string' && brushId.indexOf(MY) === 0 ? (reg[brushId.slice(MY.length)] || null) : null; }
+function inLib(id) { return lib.some(function (b) { return b.id === id; }); }
+
+/* 種は URL ?seed= を優先。無ければ既定（§5: 乱数を使うなら種を必ず出す） */
+var seedParam = new URLSearchParams(location.search).get('seed');
+var seed = seedParam !== null && /^\d+$/.test(seedParam) && Number(seedParam) <= 4294967295 ? Number(seedParam) : Brush.defaults().seed;
+function syncSeed() {
+  if (values) values.set('seed', seed);
+  var url = new URL(location.href); url.searchParams.set('seed', seed);
+  history.replaceState(null, '', url);
+}
+
+/* --- 色（§0・§5 COLOR-00）。墨 1 色＋背景。初期は規定パレット navy の青 --- */
+var PAL = (Studio.PALETTES && Studio.PALETTES[0] && Studio.PALETTES[0].colors) || ['#0044CC', '#FFFFFF', '#14120F'];
+var colorState = { ink: PAL[0], bg: '#FFFFFF' };
+
+/* --- 線。store に実体（作った後は変えない）、order に並び（描いた順） --- */
+var store = {}, order = [], nextId = 1, cur = null, curPid = null, clockBase = 0;
+function addStroke(st) { var id = nextId++; store[id] = st; order.push(id); wiped = false; return id; }
+function strokesList() {
+  var list = order.map(function (id) { return store[id]; });
+  if (cur) list.push(cur);
+  return list;
+}
+/* 全体の設定 = 次に描く線の筆の値＋種。描いた線は自分の筆の値（stroke.s）を持ち、それが重なる */
+function settings() {
+  var o = cloneV(pen.v); o.seed = seed; return o;
+}
+function selIds() { return order.filter(function (id) { return sel[id]; }); }
+
+/* --- 版面（§0・§13 VID-01） --- */
+var frameBox = null;
+function setFrame(pxW, pxH, key) {
+  var a = pxW / pxH, fw = WORLD_SIDE, fh = WORLD_SIDE;
+  if (a < 1) fh = fw / a; else if (a > 1) fw = fh * a;
+  frameBox = { x: -fw / 2, y: -fh / 2, w: fw, h: fh, pxW: pxW, pxH: pxH, key: key };
+  var m = Math.max(fw, fh) * 0.06;
+  baseVB = [frameBox.x - m, frameBox.y - m, fw + 2 * m, fh + 2 * m];
+  applyView();
+}
+/* 表示の拡大・移動（指 2 本・タブレット用）。書き出しは frameBox を使うので表示だけが変わる。z=1 が全体 */
+var baseVB = [-352, -352, 704, 704], viewState = { z: 1, cx: 0, cy: 0 };
+function applyView() {
+  var b = baseVB, w = b[2] / viewState.z, h = b[3] / viewState.z;
+  drawing.setAttribute('viewBox', [b[0] + b[2] / 2 + viewState.cx - w / 2, b[1] + b[3] / 2 + viewState.cy - h / 2, w, h].join(' '));
+}
+function resetView() { viewState = { z: 1, cx: 0, cy: 0 }; applyView(); }
+function mk(tag, attrs, parent) {
+  var e = document.createElementNS(SVGNS, tag);
+  Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function drawFrameGuide() {
+  if (!frameBox) return;
+  var f = frameBox, g = mk('g', { 'class': 'frame-guide', 'pointer-events': 'none' }, drawing);   // body.insta-off で自動非表示
+  mk('rect', { x: f.x, y: f.y, width: f.w, height: f.h, fill: 'none', stroke: '#8A8A8A', 'stroke-width': 1, 'stroke-dasharray': '4 3', 'vector-effect': 'non-scaling-stroke' }, g);
+  var m = Math.max(f.w, f.h), y = f.y - m * 0.03, tick = m * 0.012;
+  function line(x1, y1, x2, y2) { mk('line', { x1: x1, y1: y1, x2: x2, y2: y2, stroke: '#8A8A8A', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, g); }
+  line(f.x, y, f.x + f.w, y); line(f.x, y - tick, f.x, y + tick); line(f.x + f.w, y - tick, f.x + f.w, y + tick);
+  var t = mk('text', { x: f.x + f.w / 2, y: y - tick * 1.3, 'text-anchor': 'middle', 'font-size': m * 0.022, fill: '#6F6F6F', 'font-family': 'ui-monospace, Menlo, monospace', 'font-weight': 600 }, g);
+  t.textContent = f.key + ' · ' + f.pxW + ' × ' + f.pxH + ' px';
+}
+function svgPoint(e) {
+  var pt = drawing.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+  var m = drawing.getScreenCTM(); if (!m) return [0, 0];
+  var q = pt.matrixTransform(m.inverse()); return [q.x, q.y];
+}
+
+/* --- 描画。背景・ガイドは render()、線は paintArt()（なぞり・再生の1コマごと） --- */
+var artG = null;
+function inkFill() { return colorState.ink === 'none' ? 'none' : colorState.ink; }
+function render() {
+  drawing.innerHTML = '';
+  var fb = frameBox || { x: -WORLD_SIDE / 2, y: -WORLD_SIDE / 2, w: WORLD_SIDE, h: WORLD_SIDE };
+  if (colorState.bg && colorState.bg !== 'none') mk('rect', { x: fb.x, y: fb.y, width: fb.w, height: fb.h, fill: colorState.bg, 'pointer-events': 'none' }, drawing);
+  drawFrameGuide();
+  artG = mk('g', { id: 'art', 'pointer-events': 'none' }, drawing);
+  paintArt();
+}
+function currentPlayT() {
+  var total = Brush.timeline(strokesList()).total;
+  if (!playing) return total;
+  var cyc = total + 800, local = (performance.now() - playStart) % Math.max(cyc, 1);
+  return Math.min(local, total);
+}
+function paintArt() {
+  if (!artG) return;
+  var fill = inkFill();
+  artG.innerHTML = Brush.markup(Brush.pathsAt(strokesList(), settings(), currentPlayT()), fill, { dataI: true, hit: true });
+  paintSel();
+}
+window.addEventListener('resize', function () { paintArt(); });
+
+/* --- 再生（Space・上部バーの再生）。描いた順と時刻のまま伸ばす。待ち時間は 0.4 秒まで。終わったら少し止まって繰り返す --- */
+var playing = false, playStart = 0, raf = 0;
+function tick() {
+  if (!playing) return;
+  paintArt();
+  raf = requestAnimationFrame(tick);
+}
+function togglePlayback() {
+  if (playing) { playing = false; cancelAnimationFrame(raf); paintArt(); if (tabletHook) tabletHook.sync(); return; }
+  if (!order.length) toast('描いた線がありません。版面をなぞって描いてください', { kind: 'error' });
+  sel = {}; playing = true; playStart = performance.now(); raf = requestAnimationFrame(tick);
+  if (tabletHook) tabletHook.sync();
+}
+
+/* --- なぞる（Pointer Events。マウス・ペン・タッチ共通）。点ごとに x,y,t(ms),pressure を記録 --- */
+function pressureOf(e) { return e.pointerType === 'pen' ? (e.pressure > 0 ? e.pressure : 0.5) : 1; }
+function addPoint(e) {
+  var w = svgPoint(e), last = cur.points[cur.points.length - 1];
+  if (last && Math.hypot(w[0] - last.x, w[1] - last.y) < 0.2) return;
+  cur.points.push({ x: Math.round(w[0] * 100) / 100, y: Math.round(w[1] * 100) / 100, t: Math.round((e.timeStamp + clockBase) * 10) / 10, pressure: Math.round(pressureOf(e) * 1000) / 1000 });
+}
+var paintQueued = false;
+function queuePaint() {
+  if (paintQueued) return; paintQueued = true;
+  requestAnimationFrame(function () { paintQueued = false; paintArt(); });
+}
+var downInfo = null;
+drawing.addEventListener('pointerdown', function (e) {
+  if (tabletHook && tabletHook.intercept(e)) return;   // タブレット: 指 2 本の操作・指を描かない設定（tablet.js）
+  if (e.button !== undefined && e.button > 0) return;
+  if (cur) return;
+  e.preventDefault();
+  if (document.activeElement && document.activeElement.blur && document.activeElement !== document.body) document.activeElement.blur();
+  if (playing) sb.togglePlay();           // 再生中になぞり始めたら再生を止める（ボタンの表示も戻る）
+  disarmClear();
+  cur = { points: [], s: cloneV(pen.v), brush: pen.brush, cb: pen.cb || null }; curPid = e.pointerId;
+  downInfo = { x: e.clientX, y: e.clientY, t: performance.now(), shift: e.shiftKey, moved: false };
+  try { drawing.setPointerCapture(e.pointerId); } catch (err) { /* 捕まえられなくても描ける */ }
+  addPoint(e); paintArt();
+});
+drawing.addEventListener('pointermove', function (e) {
+  if (tabletHook && tabletHook.intercept(e)) return;
+  if (!cur || e.pointerId !== curPid) return;
+  var list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  if (!list.length) list = [e];
+  list.forEach(addPoint);
+  if (downInfo && Math.hypot(e.clientX - downInfo.x, e.clientY - downInfo.y) > 4) downInfo.moved = true;
+  queuePaint();
+});
+function endStroke(e) {
+  if (!cur || e.pointerId !== curPid) return;
+  addPoint(e);
+  var st = cur; cur = null; curPid = null;
+  var tap = e.type === 'pointerup' && downInfo && !downInfo.moved && performance.now() - downInfo.t < 400;
+  if (tap) { paintArt(); clickSelect(downInfo.x, downInfo.y, downInfo.shift); downInfo = null; paintArt(); return; }   // 動かさずに離した＝選択のクリック（点は打たない）
+  downInfo = null;
+  if (st.points.length) { sel = {}; addStroke(st); commit(); syncPanel(); }
+  paintArt();
+}
+drawing.addEventListener('pointerup', function (e) { if (tabletHook && tabletHook.intercept(e)) return; endStroke(e); });
+drawing.addEventListener('pointercancel', function (e) { if (tabletHook && tabletHook.intercept(e)) return; endStroke(e); });
+
+/* --- 取り消し（§7・⌘Z/⇧⌘Z は線 1 本単位）。Studio.history は Studio.panel より前に作る --- */
+var hist = Studio.history(100);
+function snapshot() {
+  var ss = {};
+  order.forEach(function (id) { ss[id] = { s: cloneV(store[id].s || pen.v), brush: store[id].brush || BRUSH_CUSTOM }; });
+  return { ids: order.slice(), v: cloneV(pen.v), brush: pen.brush, ss: ss, seed: seed,
+    color: { ink: colorState.ink, bg: colorState.bg }, memo: bar ? bar.memoText() : '' };
+}
+function commit() { clearTimeout(pushHist._t); hist.push(snapshot()); queueSave(); }
+function pushHist() { clearTimeout(pushHist._t); pushHist._t = setTimeout(function () { hist.push(snapshot()); queueSave(); }, 300); }
+function applyState(s) {
+  if (!s) return;
+  order = s.ids.filter(function (id) { return store[id]; });
+  pen = { brush: s.brush || BRUSH_CUSTOM, v: cloneV(Object.assign(cloneV(pen.v), s.v)), cb: defOf(s.brush) };
+  order.forEach(function (id) { var r = s.ss && s.ss[id]; if (r) { store[id].s = cloneV(r.s); store[id].brush = r.brush; store[id].cb = defOf(r.brush); } });
+  sel = {};
+  syncPanel();
+  if (s.seed !== seed) { seed = s.seed; syncSeed(); }
+  colorState.ink = s.color.ink; colorState.bg = s.color.bg;
+  sb.colors.set('ink', colorState.ink); sb.colors.set('bg', colorState.bg);
+  if (s.memo !== undefined && bar) bar.setMemo(s.memo);
+  render(); queueSave();
+}
+
+/* --- パネル（この道具固有の設定だけ。説明文は置かない・UI-04） --- */
+var P0 = Brush.brushValues('standard');
+var values = Studio.panel('#panel', [
+  { type: 'group', label: 'タッチ操作' },   // 指で触る端末だけに出る（tablet.js・tablet.css）
+  { type: 'button', label: '指でも描く：入', onClick: function () { } },
+  { type: 'button', label: '表示を全体に戻す', onClick: function () { } },
+  { type: 'button', label: 'やり直し', onClick: function () { } },
+  { type: 'button', label: 'すべて選ぶ', onClick: function () { } },
+  { type: 'button', label: '選んだ線を消す', onClick: function () { } },
+  { type: 'group', label: '筆を選ぶ' },
+  { type: 'select', key: 'brush', label: '筆', value: 'standard', options: Brush.BRUSHES.map(function (b) { return { value: b.id, label: b.name }; }).concat([{ value: BRUSH_CUSTOM, label: '数値を変えた筆' }, { value: 'mixed', label: '混在' }]) },
+  { type: 'group', label: '筆を作る' },
+  { type: 'button', label: 'SVGを貼り付ける', onClick: function () { pasteFromClipboard(); } },
+  { type: 'button', label: 'SVG・PNGを読み込む', onClick: function () { gfxIn.value = ''; gfxIn.click(); } },
+  { type: 'button', label: '筆をJSONで書き出す', onClick: function () { exportBrushes(); } },
+  { type: 'button', label: '筆のJSONを読み込む', onClick: function () { brushIn.value = ''; brushIn.click(); } },
+  { type: 'button', label: '選んだ筆を一覧から消す', onClick: function () { removeBrush(); } },
+  { type: 'group', label: '自分の筆の設定' },
+  { type: 'range', key: 'bsize', label: 'サイズ', unit: '%', min: 10, max: 400, step: 1, integer: true, value: DEF.bsize, stops: [100] },
+  { type: 'range', key: 'bspace', label: '間隔', unit: '%', min: 10, max: 500, step: 1, integer: true, value: DEF.bspace, stops: [100] },
+  { type: 'range', key: 'brot', label: '回転', unit: '°', min: -180, max: 180, step: 1, integer: true, value: DEF.brot, stops: [] },
+  { type: 'select', key: 'bref', label: '回転の基準', value: '0', options: [{ value: '0', label: '線に沿う' }, { value: '1', label: 'ページ' }] },
+  { type: 'range', key: 'bwidth', label: '幅', unit: '%', min: 10, max: 400, step: 1, integer: true, value: DEF.bwidth, stops: [100] },
+  { type: 'select', key: 'bdir', label: '方向', value: '0', options: [{ value: '0', label: '左から右へ' }, { value: '1', label: '右から左へ' }, { value: '2', label: '下から上へ' }, { value: '3', label: '上から下へ' }] },
+  { type: 'group', label: '太さと線の形' },
+  { type: 'range', key: 'width', label: '太さ', unit: 'px', min: 2, max: 120, step: 1, integer: true, value: P0.width, stops: [] },
+  { type: 'range', key: 'speed', label: '速さで細く', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.speed, stops: [] },
+  { type: 'range', key: 'pressure', label: '筆圧への反応', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.pressure, stops: [] },
+  { type: 'range', key: 'swell', label: '太さのゆれ', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.swell, stops: [] },
+  { type: 'range', key: 'smooth', label: '手ぶれの補正', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.smooth, stops: [] },
+  { type: 'group', label: '入りと抜き' },
+  { type: 'range', key: 'enter', label: '入り', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.enter, stops: [] },
+  { type: 'range', key: 'exit', label: '抜き', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.exit, stops: [] },
+  { type: 'group', label: '平らな筆' },
+  { type: 'range', key: 'flat', label: '平たさ', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.flat, stops: [] },
+  { type: 'range', key: 'angle', label: '筆の傾き', unit: '°', min: 0, max: 180, step: 1, integer: true, value: P0.angle, stops: [] },
+  { type: 'group', label: 'かすれと輪郭' },
+  { type: 'range', key: 'kasure', label: 'かすれ', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.kasure, stops: [] },
+  { type: 'range', key: 'bristles', label: '毛先の数', unit: '本', min: 4, max: 60, step: 1, integer: true, value: P0.bristles, stops: [] },
+  { type: 'range', key: 'rough', label: '輪郭のざらつき', unit: '', min: 0, max: 100, step: 1, integer: true, value: P0.rough, stops: [] },
+  { type: 'group', label: '種' },
+  { type: 'number', key: 'seed', label: '種', unit: '', min: 0, max: 4294967295, step: 1, integer: true, value: seed, stops: [], wide: true },
+  { type: 'button', label: '種を変える', onClick: function () { seed = Math.floor(Math.random() * 1e9); syncSeed(); paintArt(); pushHist(); } },
+  { type: 'group', label: '線' },
+  { type: 'button', label: '全部消す', onClick: function () { clearAll(); } },
+  { type: 'button', label: '読み込む', onClick: function () { fileIn.value = ''; fileIn.click(); } }
+], function (v, key) {
+  if (key === null || !artG) return;
+  if (key === 'brush') { applyBrush(v.brush); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); return; }
+  if (key === 'seed') { seed = v.seed; syncSeed(); paintArt(); pushHist(); return; }
+  var ids = selIds();   // 選んでいる線があればその線だけ・無ければ次に描く線の筆
+  var val = (key === 'bref' || key === 'bdir') ? Number(v[key]) : v[key];
+  if (ids.length) ids.forEach(function (id) { store[id].s = store[id].s || cloneV(pen.v); store[id].s[key] = val; if (!store[id].cb) store[id].brush = BRUSH_CUSTOM; });   // 自分の筆は数値を変えても自分の筆のまま
+  else { pen.v[key] = val; if (!pen.cb) pen.brush = BRUSH_CUSTOM; }
+  values.set('brush', ids.length ? brushOfSel() : pen.brush);
+  paintArt(); pushHist();
+});
+
+/* 選んでいる線の筆の id。全部同じならそれ、違えば 'mixed' */
+function brushOfSel() {
+  var ids = selIds(), b = null, i;
+  for (i = 0; i < ids.length; i++) { var x = store[ids[i]].brush || BRUSH_CUSTOM; if (b === null) b = x; else if (b !== x) return 'mixed'; }
+  return b || pen.brush;
+}
+/* パネルの表示を、選んでいる線の筆（無ければ次に描く線の筆）に合わせる。複数で違う項目は先頭の線の値を出し、筆の欄は「混在」 */
+function syncPanel() {
+  var ids = selIds(), src = ids.length ? (store[ids[0]].s || pen.v) : pen.v;
+  refreshBrushOptions();
+  ALL_KEYS.forEach(function (k) { values.set(k, src[k] != null ? (k === 'bref' || k === 'bdir' ? String(src[k]) : src[k]) : DEF[k]); });
+  values.set('brush', ids.length ? brushOfSel() : pen.brush);
+  updateMakerUI();
+  if (tabletHook) tabletHook.sync();
+}
+/* 筆を選ぶ＝選んでいる線（無ければ次に描く線）の数値が、その筆の初期値になる。ほかの線は作り直さない */
+function applyBrush(id) {
+  var cb = defOf(id), bv = cb ? cb.v : Brush.brushValues(id);   // 自分の筆は保存した数値、組み込みの筆はその初期値
+  if (!bv) return;
+  var ids = selIds();
+  if (ids.length) ids.forEach(function (i) { store[i].s = cloneV(bv); store[i].brush = id; store[i].cb = cb; });
+  else { pen = { brush: id, v: cloneV(bv), cb: cb }; }
+  syncPanel(); paintArt(); pushHist();
+}
+
+/* --- 線の選択。クリックで 1 本・⇧クリックで追加/解除・空いた所のクリックで解除・⌘A で全部。Delete / Backspace で選んだ線だけ消す（⌘Z で戻せる） --- */
+var SEL = '#2D8CFF';   // 選択の輪郭（166・174 と同じ青）
+function hitIndex(cx, cy) {   // 画面の点 (cx, cy) にある線の番号（前面から）。細い線でも当たるよう、周囲 5px も見る
+  var m = drawing.getScreenCTM(); if (!m || !artG) return -1;
+  var inv = m.inverse(), paths = artG.querySelectorAll('path'), i, d, k, off = [[0, 0]];
+  for (k = 0; k < 8; k++) off.push([Math.cos(k * Math.PI / 4) * 5, Math.sin(k * Math.PI / 4) * 5]);
+  for (i = paths.length - 1; i >= 0; i--) {
+    for (d = 0; d < off.length; d++) {
+      var q = new DOMPoint(cx + off[d][0], cy + off[d][1]).matrixTransform(inv);
+      if (paths[i].isPointInFill(q)) return +paths[i].getAttribute('data-i');
+    }
+  }
+  return -1;
+}
+function clickSelect(cx, cy, shift) {
+  var i = hitIndex(cx, cy), id = i >= 0 ? order[i] : null;
+  if (id == null) { if (!shift) sel = {}; }
+  else if (shift) { if (sel[id]) delete sel[id]; else sel[id] = true; }
+  else sel = {}, sel[id] = true;
+  syncPanel();
+}
+function paintSel() {
+  var old = document.getElementById('sel-g'); if (old) old.remove();
+  if (!artG) return;
+  var ids = selIds(); if (!ids.length) return;
+  var g = mk('g', { id: 'sel-g', 'pointer-events': 'none' }, drawing);
+  artG.querySelectorAll('path').forEach(function (p) {
+    if (!sel[order[+p.getAttribute('data-i')]]) return;
+    mk('path', { d: p.getAttribute('d'), fill: 'none', stroke: SEL, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }, g);
+  });
+}
+function selectAll() {
+  if (!order.length) return;
+  if (playing) sb.togglePlay();
+  sel = {}; order.forEach(function (id) { sel[id] = true; });
+  syncPanel(); paintArt();
+}
+function delSelected() {
+  var ids = selIds();
+  if (!ids.length) return;
+  disarmClear();
+  order = order.filter(function (id) { return !sel[id]; }); sel = {};
+  syncPanel(); render(); commit();
+}
+
+/* 全部消す（2 度押しで実行・confirm は使わない）。3 秒で元に戻る */
+var clearBtn = Array.prototype.filter.call(values.mount.querySelectorAll('.sk-btn'), function (b) { return b.textContent === '全部消す'; })[0];
+var clearArmed = false, clearTimer = 0;
+function disarmClear() {
+  clearArmed = false; clearTimeout(clearTimer);
+  if (clearBtn) clearBtn.textContent = '全部消す';
+}
+function clearAll() {
+  if (!clearArmed) {
+    clearArmed = true;
+    if (clearBtn) clearBtn.textContent = '本当に全部消す';
+    clearTimer = setTimeout(disarmClear, 3000);
+    return;
+  }
+  disarmClear();
+  if (playing) sb.togglePlay();
+  sel = {}; order = []; wiped = true; render(); commit();
+  clearTimeout(saveTimer); try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* 消せなくても画面は消してある */ }   // 自動保存も消す
+  toast('全部消しました（⌘Z で戻せます。保存も消えました）');
+}
+
+/* 読み込む（このツールの JSON）。ファイル入力は画面に出さず「読み込む」ボタンから開く */
+var fileIn = document.createElement('input');
+fileIn.type = 'file'; fileIn.accept = '.json,application/json'; fileIn.hidden = true;
+document.body.appendChild(fileIn);
+fileIn.addEventListener('change', function () {
+  var f = fileIn.files && fileIn.files[0];
+  if (!f) return;
+  var rd = new FileReader();
+  rd.onload = function () {
+    try { restoreSettings(JSON.parse(String(rd.result))); toast('読み込みました（線 ' + order.length + '本）'); }
+    catch (error) { toast('読み込めませんでした: ' + error.message, { kind: 'error', sticky: true }); }
+  };
+  rd.onerror = function () { toast('ファイルを読めませんでした', { kind: 'error', sticky: true }); };
+  rd.readAsText(f);
+});
+
+/* ==========================================================================
+   自分の筆（v0.5.0）。自分のグラフィック（SVG の貼り付け・SVG/PNG の読み込み）を筆にして、この画面で描く
+   種類は Illustrator と同じ 2 つ: 散布ブラシ（図形を線に沿って、間隔・サイズ・回転を付けて置く）／アートブラシ（図形を線の長さに合わせて伸ばし、曲げる）
+   作る欄は右パネルの「筆を作る」。版面がそのまま見本になる（筆の数値は線ごとに変えられる）
+   ========================================================================== */
+var mb = { nameFor: null, optSig: '', prevSig: '' };
+function newId() {
+  var id, i;
+  do { id = ''; for (i = 0; i < 6; i++) id += 'abcdefghijklmnopqrstuvwxyz0123456789'.charAt(Math.floor(Math.random() * 36)); } while (reg[id]);
+  return id;
+}
+function showEl(el, on) { if (el) el.style.display = on ? '' : 'none'; }
+function groupByTitle(t) {
+  return Array.prototype.filter.call(values.mount.querySelectorAll('.sk-grp'), function (g) { var b = g.querySelector(':scope > .sk-grp-ttl'); return b && b.textContent === t; })[0] || null;
+}
+function rowOf(grp, label) {
+  var rows = grp ? grp.querySelectorAll('.sk-row') : [], i, el;
+  for (i = 0; i < rows.length; i++) { el = rows[i].querySelector('.sk-label') || rows[i].querySelector('span'); if (el && el.textContent === label) return rows[i]; }
+  return null;
+}
+function btnOf(grp, text) {
+  return Array.prototype.filter.call(grp.querySelectorAll('.sk-btn'), function (b) { return b.textContent === text; })[0] || null;
+}
+/* いま画面で効いている筆の定義（選んだ線があればその線の筆・無ければ次に描く線の筆）。組み込みの筆なら null */
+function currentCb() {
+  var ids = selIds();
+  return ids.length ? (store[ids[0]].cb || null) : (pen.cb || null);
+}
+function selRow(label, opts, onPick) {
+  var row = document.createElement('label'); row.className = 'sk-row sk-selectrow';
+  var span = document.createElement('span'); span.textContent = label;
+  var s = document.createElement('select');
+  opts.forEach(function (o) { var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; s.appendChild(op); });
+  s.addEventListener('change', function () { onPick(s.value); if (s.blur) s.blur(); });
+  row.appendChild(span); row.appendChild(s);
+  return { row: row, sel: s };
+}
+function buildMaker() {
+  var g = groupByTitle('筆を作る'), anchor = btnOf(g, '筆をJSONで書き出す');
+  mb.box = document.createElement('div');
+  mb.prev = document.createElement('div'); mb.prev.className = 'mb-prev';
+  var kind = selRow('種類', [['scatter', '散布ブラシ'], ['art', 'アートブラシ']], function (v) { if (!draft) return; draft.kind = v; paintArt(); updateMakerUI(); pushHist(); });
+  var color = selRow('着色', [['ink', '墨の色'], ['orig', '元の色のまま']], function (v) { if (!draft) return; draft.color = v; paintArt(); updateMakerUI(); pushHist(); });
+  mb.kind = kind.sel; mb.color = color.sel; mb.colorRow = color.row;
+  mb.box.appendChild(mb.prev); mb.box.appendChild(kind.row); mb.box.appendChild(color.row);
+  mb.saveBox = document.createElement('div');
+  mb.saveBox.style.marginTop = '8px';
+  var nameRow = document.createElement('label'); nameRow.className = 'sk-row sk-selectrow';
+  var ns = document.createElement('span'); ns.textContent = '名前';
+  mb.name = document.createElement('input'); mb.name.type = 'text'; mb.name.className = 'sk-hex mb-name'; mb.name.maxLength = 40; mb.name.setAttribute('aria-label', '筆の名前');
+  mb.name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); saveBrush(); } });
+  nameRow.appendChild(ns); nameRow.appendChild(mb.name);
+  var sv = document.createElement('button'); sv.type = 'button'; sv.className = 'sk-btn primary'; sv.textContent = '名前を付けて筆を保存';
+  sv.addEventListener('click', saveBrush);
+  mb.saveBox.appendChild(nameRow); mb.saveBox.appendChild(sv);
+  g.insertBefore(mb.box, anchor); g.insertBefore(mb.saveBox, anchor);
+  mb.removeBtn = btnOf(g, '選んだ筆を一覧から消す');
+  mb.setGrp = groupByTitle('自分の筆の設定'); mb.roughGrp = groupByTitle('かすれと輪郭');
+  mb.brushSel = values.mount.querySelector('.sk-selectrow select');
+}
+/* 筆の欄の選択肢。組み込みの筆・自分の筆（保存したもの）・まだ保存していない自分の筆（使用中のものだけ） */
+function refreshBrushOptions() {
+  var s = mb.brushSel; if (!s) return;
+  var extra = [], seen = {};
+  function add(c) { if (c && !inLib(c.id) && !seen[c.id]) { seen[c.id] = 1; extra.push(c); } }
+  order.forEach(function (id) { add(store[id].cb); }); add(pen.cb); add(draft);
+  var sig = JSON.stringify([lib.map(function (b) { return [b.id, b.name]; }), extra.map(function (b) { return [b.id, b.name]; })]);
+  if (sig === mb.optSig) return;
+  mb.optSig = sig;
+  var prev = s.value;
+  s.innerHTML = '';
+  function opt(val, label, parent) { var o = document.createElement('option'); o.value = val; o.textContent = label; (parent || s).appendChild(o); }
+  Brush.BRUSHES.forEach(function (b) { opt(b.id, b.name); });
+  if (lib.length || extra.length) {
+    var og = document.createElement('optgroup'); og.label = '自分の筆';
+    lib.forEach(function (b) { opt(MY + b.id, b.name, og); });
+    extra.forEach(function (b) { opt(MY + b.id, b.name + '（未保存）', og); });
+    s.appendChild(og);
+  }
+  opt(BRUSH_CUSTOM, '数値を変えた筆'); opt('mixed', '混在');
+  s.value = prev;
+}
+function updateMakerUI() {
+  if (!mb.box) return;
+  var cb = currentCb();
+  showEl(mb.setGrp, !!cb); showEl(mb.roughGrp, !cb);
+  if (cb) {
+    var sc = cb.kind === 'scatter';
+    ['サイズ', '間隔', '回転', '回転の基準'].forEach(function (l) { showEl(rowOf(mb.setGrp, l), sc); });
+    ['幅', '方向'].forEach(function (l) { showEl(rowOf(mb.setGrp, l), !sc); });
+  }
+  showEl(mb.box, !!draft);
+  if (draft) {
+    mb.kind.value = draft.kind; mb.color.value = draft.color;
+    showEl(mb.colorRow, draft.g.type === 'vector');
+    var sig = draft.id + '|' + draft.color + '|' + colorState.ink;
+    if (sig !== mb.prevSig) {
+      mb.prevSig = sig;
+      var g = draft.g, m = Math.max(g.w, g.h) * 0.08;
+      mb.prev.innerHTML = '<svg viewBox="' + [-g.w / 2 - m, -g.h / 2 - m, g.w + 2 * m, g.h + 2 * m].join(' ') + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="筆にする図形">' + Brush.graphicMarkup(g, inkFill(), draft.color) + '</svg>';
+    }
+  }
+  showEl(mb.saveBox, !!cb);
+  if (cb && mb.nameFor !== cb.id) { mb.name.value = cb.name; mb.nameFor = cb.id; }
+  showEl(mb.removeBtn, !!cb && inLib(cb.id));
+}
+
+/* --- 保存した筆の一覧（localStorage）。絵の自動保存とは別の鍵で、「全部消す」では消えない --- */
+function loadLib() {
+  var raw = null;
+  try { raw = localStorage.getItem(LIB_KEY); } catch (e) { return; }
+  if (!raw) return;
+  try {
+    var a = JSON.parse(raw);
+    if (!Array.isArray(a)) throw new Error('形式が違います');
+    a.forEach(function (d) { if (Brush.validateCustomBrush(d) === true && !inLib(d.id)) { lib.push(d); reg[d.id] = d; } });
+  } catch (e) { toast('保存した筆の一覧を読み込めませんでした: ' + e.message, { kind: 'error', sticky: true }); }
+}
+function saveLib() {
+  try { localStorage.setItem(LIB_KEY, JSON.stringify(lib)); return true; }
+  catch (e) { toast('筆を保存できませんでした（ブラウザの保存容量がいっぱいです）。「筆をJSONで書き出す」で残してください', { kind: 'error', sticky: true }); return false; }
+}
+function saveBrush() {
+  var cb = currentCb();
+  if (!cb) { toast('保存する筆がありません。先に筆を選ぶか、図形を読み込んでください', { kind: 'error' }); return; }
+  var name = mb.name.value.trim().slice(0, 40);
+  if (!name) { toast('名前を入れてください', { kind: 'error' }); mb.name.focus(); return; }
+  var ids = selIds(), src = ids.length ? (store[ids[0]].s || pen.v) : pen.v;
+  var same = lib.filter(function (b) { return b.name === name; })[0];
+  var id = same ? same.id : (inLib(cb.id) ? newId() : cb.id);
+  var nd = Brush.makeCustomBrush(id, name, cb.kind, cb.color, cb.g, cloneV(src));
+  if (same) lib[lib.indexOf(same)] = nd; else lib.push(nd);
+  var wasDraft = !!draft && draft.id === cb.id;
+  reg[id] = nd;
+  order.forEach(function (sid) { var st = store[sid]; if (st.cb && st.cb.id === id) { st.cb = nd; st.brush = MY + id; } });   // 同じ番号を使っていた線は保存した筆に付け替える
+  if (ids.length) ids.forEach(function (sid) { store[sid].cb = nd; store[sid].brush = MY + id; });
+  else pen = { brush: MY + id, v: cloneV(src), cb: nd };
+  if (wasDraft) draft = null;
+  mb.nameFor = null;
+  var ok = saveLib();
+  syncPanel(); paintArt(); commit();
+  if (ok) toast('「' + name + '」を保存しました。筆の欄の「自分の筆」に並びます');
+}
+function removeBrush() {
+  var cb = currentCb();
+  if (!cb || !inLib(cb.id)) return;
+  lib = lib.filter(function (b) { return b.id !== cb.id; });
+  var ok = saveLib();
+  syncPanel();
+  if (ok) toast('「' + cb.name + '」を一覧から消しました（描いた線はそのままです）');
+}
+function exportBrushes() {
+  if (!lib.length) { toast('保存した筆がありません。先に「名前を付けて筆を保存」を押してください', { kind: 'error' }); return; }
+  var name = Studio.fname('fude-draw-brushes', 'n' + lib.length);
+  Studio.dl(new Blob([JSON.stringify({ kind: 'fude-draw-brushes', version: 1, brushes: lib })], { type: 'application/json' }), name + '.json');
+  toast(name + '.json');
+}
+function importBrushes(text) {
+  var o = JSON.parse(text), a = Array.isArray(o) ? o : (o && o.kind === 'fude-draw-brushes' ? o.brushes : null), n = 0, i, bad = 0;
+  if (!Array.isArray(a)) throw new Error('筆の JSON ではありません');
+  for (i = 0; i < a.length; i++) {
+    if (Brush.validateCustomBrush(a[i]) !== true) { bad++; continue; }
+    var d = JSON.parse(JSON.stringify(a[i])); delete d.unsaved;
+    var at = -1; lib.forEach(function (b, j) { if (b.id === d.id) at = j; });
+    if (at >= 0) lib[at] = d; else lib.push(d);
+    reg[d.id] = d;
+    order.forEach(function (sid) { if (store[sid].cb && store[sid].cb.id === d.id) store[sid].cb = d; });
+    if (pen.cb && pen.cb.id === d.id) pen.cb = d;
+    n++;
+  }
+  if (!n) throw new Error('使える筆がありませんでした');
+  var ok = saveLib();
+  syncPanel(); paintArt();
+  if (ok) toast('筆を ' + n + ' 個読み込みました' + (bad ? '（読めなかった筆 ' + bad + ' 個）' : ''));
+}
+
+/* --- 図形を読み込む（SVG の貼り付け・SVG/PNG ファイル）。読み込むと「作成中の筆」になり、次になぞる線がその筆で描かれる --- */
+function startDraft(g, name, note) {
+  var kind = 'scatter', id = newId();
+  var def = Brush.makeCustomBrush(id, String(name || '自分の筆').slice(0, 40), kind, g.type === 'image' ? 'orig' : 'ink', g, cloneV(Brush.customStartValues(kind)));
+  reg[id] = def; draft = def;
+  if (playing) sb.togglePlay();
+  sel = {}; pen = { brush: MY + id, v: cloneV(def.v), cb: def }; mb.nameFor = null;
+  syncPanel(); paintArt(); pushHist();
+  toast('筆にしました。版面をなぞって描いてください' + (note || ''));
+}
+function loadGraphicText(text, name) {
+  var r = StudioSvgIn.parse(text);
+  if (r.error) { toast('SVGを読み込めませんでした: ' + r.error, { kind: 'error', sticky: true }); return false; }
+  var gr = Brush.graphicFromShapes(r.shapes);
+  if (gr.error) { toast(gr.error, { kind: 'error', sticky: true }); return false; }
+  startDraft(gr.g, name, gr.skipped ? '（線だけの図形 ' + gr.skipped + ' 個は使っていません）' : '');
+  return true;
+}
+function loadGraphicPng(file) {
+  var url = URL.createObjectURL(file), img = new Image();
+  img.onload = function () {
+    URL.revokeObjectURL(url);
+    var sides = [256, 192, 128, 96], i, href = '', w = 0, h = 0;
+    for (i = 0; i < sides.length; i++) {
+      var k = Math.min(1, sides[i] / Math.max(img.naturalWidth, img.naturalHeight));
+      w = Math.max(1, Math.round(img.naturalWidth * k)); h = Math.max(1, Math.round(img.naturalHeight * k));
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      href = c.toDataURL('image/png');
+      if (href.length <= 150000) break;
+    }
+    if (!href || href.length > 400000) { toast('PNG が大きすぎます。小さい PNG にしてから読み込んでください', { kind: 'error', sticky: true }); return; }
+    startDraft({ type: 'image', w: w, h: h, href: href }, file.name.replace(/\.[^.]+$/, ''));
+  };
+  img.onerror = function () { URL.revokeObjectURL(url); toast('PNG を読み込めませんでした', { kind: 'error', sticky: true }); };
+  img.src = url;
+}
+function loadGraphicFile(f) {
+  if (!f) return;
+  if (/\.png$/i.test(f.name) || f.type === 'image/png') { loadGraphicPng(f); return; }
+  if (!/\.svg$/i.test(f.name) && f.type !== 'image/svg+xml') { toast('SVG か PNG のファイルを選んでください', { kind: 'error' }); return; }
+  var rd = new FileReader();
+  rd.onload = function () { loadGraphicText(String(rd.result), f.name.replace(/\.[^.]+$/, '')); };
+  rd.onerror = function () { toast('ファイルを読めませんでした', { kind: 'error', sticky: true }); };
+  rd.readAsText(f);
+}
+function pasteFromClipboard() {
+  if (!navigator.clipboard || !navigator.clipboard.readText) { toast('このブラウザでは貼り付けボタンが使えません。⌘V で貼り付けてください', { kind: 'error', sticky: true }); return; }
+  navigator.clipboard.readText().then(function (t) {
+    if (!/<svg[\s>]|<path[\s>]|<(rect|circle|ellipse|polygon|polyline|line)[\s>]/i.test(t)) { toast('クリップボードに SVG がありません（Illustrator は SVG コードを ON にしてコピー）', { kind: 'error', sticky: true }); return; }
+    loadGraphicText(t, '貼り付けた図形');
+  }).catch(function () { toast('クリップボードを読めませんでした。⌘V で貼り付けてください', { kind: 'error', sticky: true }); });
+}
+var gfxIn = document.createElement('input');
+gfxIn.type = 'file'; gfxIn.accept = '.svg,.png,image/svg+xml,image/png'; gfxIn.hidden = true;
+document.body.appendChild(gfxIn);
+gfxIn.addEventListener('change', function () { loadGraphicFile(gfxIn.files && gfxIn.files[0]); });
+var brushIn = document.createElement('input');
+brushIn.type = 'file'; brushIn.accept = '.json,application/json'; brushIn.hidden = true;
+document.body.appendChild(brushIn);
+brushIn.addEventListener('change', function () {
+  var f = brushIn.files && brushIn.files[0];
+  if (!f) return;
+  var rd = new FileReader();
+  rd.onload = function () { try { importBrushes(String(rd.result)); } catch (error) { toast('筆を読み込めませんでした: ' + error.message, { kind: 'error', sticky: true }); } };
+  rd.onerror = function () { toast('ファイルを読めませんでした', { kind: 'error', sticky: true }); };
+  rd.readAsText(f);
+});
+
+/* --- 自動保存（localStorage の鍵は SAVE_KEY の 1 つ）。閉じて開き直すと、線・線ごとの筆・設定がそのまま戻る。
+       書く中身は「JSON」の書き出しと同じ。容量が足りない時は画面に知らせる。「全部消す」で保存も消える --- */
+var wiped = false, saveTimer = 0, saveWarned = false;
+function queueSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); }
+function saveNow() {
+  clearTimeout(saveTimer);
+  try {
+    if (wiped && !order.length) { localStorage.removeItem(SAVE_KEY); return; }
+    var env = Object.assign({ studio: 1 }, exportMeta(), { date: new Date().toISOString(), kit: Studio.version });
+    delete env.caption;
+    localStorage.setItem(SAVE_KEY, JSON.stringify(env));
+    saveWarned = false;
+  } catch (e) {
+    if (!saveWarned) { saveWarned = true; toast('自動保存できませんでした（ブラウザの保存容量がいっぱいです）。いまの絵は「JSON」で書き出してください', { kind: 'error', sticky: true }); }
+  }
+}
+window.addEventListener('pagehide', saveNow);
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') saveNow(); });
+
+/* --- 書き出し（§1〜§4・§8）。SVG は塗りだけの閉じた path。線 1 本 = 1 要素（かすれは複合パス） --- */
+function memoText() { return bar.memoText(); }
+function fileBase() { return Studio.fname(TOOL, 'n' + order.length + '-s' + seed); }
+function nameOf(c) { return c === 'none' ? 'なし' : c; }
+function brushName() { if (pen.cb) return pen.cb.name; var b = Brush.BRUSHES.filter(function (x) { return x.id === pen.brush; })[0]; return b ? b.name : '数値を変えた筆'; }
+/* いま使っている自分の筆の定義（線の筆・次に描く筆）。保存していない筆には unsaved を付ける（読み込んだ側が一覧へ足さないため） */
+function usedBrushes() {
+  var o = {};
+  function add(c) { if (c && !o[c.id]) o[c.id] = inLib(c.id) ? c : Object.assign({}, c, { unsaved: 1 }); }
+  order.forEach(function (id) { add(store[id].cb); }); add(pen.cb);
+  return o;
+}
+function exportMeta() {
+  var s = settings();
+  var m = {
+    tool: TOOL, pj: PJ, law: LAW, seed: seed, memo: memoText(),
+    toolVersion: TOOL_VERSION, paramsVersion: PARAMS_VERSION,
+    params: { brush: pen.brush, settings: s, strokeBrushes: order.map(function (id) { return { brush: store[id].brush || BRUSH_CUSTOM, s: cloneV(store[id].s || pen.v) }; }), strokes: Brush.packStrokes(order.map(function (id) { return store[id]; })), ink: colorState.ink, bg: colorState.bg }
+  };
+  var ub = usedBrushes();
+  if (Object.keys(ub).length) m.params.customBrushes = ub;   // 自分の筆を使っている時だけ。無ければ従来と同じ形
+  if (bar.captionOn()) {
+    m.caption = ['線 ' + order.length + '本 · ' + brushName() + ' · 太さ ' + s.width + 'px · 速さで細く ' + s.speed + ' · 入り ' + s.enter + ' · 抜き ' + s.exit + ' · かすれ ' + s.kasure
+      + ' · 毛先 ' + s.bristles + '本 · 平たさ ' + s.flat + ' · 傾き ' + s.angle + '° · 墨 ' + nameOf(colorState.ink) + ' · 背景 ' + nameOf(colorState.bg) + ' · 種 ' + seed];
+  }
+  return m;
+}
+/* includeBg=false は ⌘C 用（§8 COPY-01: 地色を含めない）。playT 省略は全部。映像は時刻までの線 */
+function buildExportSVG(includeBg, playT, S, over) {
+  var fb = frameBox || { x: -WORLD_SIDE / 2, y: -WORLD_SIDE / 2, w: WORLD_SIDE, h: WORLD_SIDE };
+  var svg = document.createElementNS(SVGNS, 'svg');
+  svg.setAttribute('xmlns', SVGNS);
+  svg.setAttribute('viewBox', fb.x + ' ' + fb.y + ' ' + fb.w + ' ' + fb.h);
+  svg.setAttribute('width', fb.w); svg.setAttribute('height', fb.h);
+  var art = mk('g', { id: 'art' }, svg);
+  if (includeBg && colorState.bg && colorState.bg !== 'none') mk('rect', { x: fb.x, y: fb.y, width: fb.w, height: fb.h, fill: colorState.bg }, art);
+  var list = order.map(function (id) { return store[id]; });
+  if (over) list = list.map(function (st) { return { points: st.points, s: Object.assign({}, st.s, over), cb: st.cb }; });   // 映像の A/B は全部の線に重ねる
+  var t = playT == null ? Brush.timeline(list).total : playT;
+  var tmp = document.createElementNS(SVGNS, 'g');
+  tmp.innerHTML = Brush.markup(Brush.pathsAt(list, S || settings(), t), inkFill());
+  while (tmp.firstChild) art.appendChild(tmp.firstChild);
+  return svg;
+}
+function hasStrokes() {
+  if (order.length) return true;
+  toast('描いた線がありません。版面をなぞって描いてください', { kind: 'error' });
+  return false;
+}
+function doSvg() {
+  if (!hasStrokes()) return;
+  var name = fileBase();
+  Studio.exportSVG(buildExportSVG(true), { name: name, standard: true, meta: exportMeta() });
+  toast(name + '.svg');
+}
+function doJSON() {
+  var name = fileBase(), env = Object.assign({ studio: 1 }, exportMeta(), { date: new Date().toISOString(), kit: Studio.version });
+  delete env.caption;
+  Studio.dl(new Blob([JSON.stringify(env)], { type: 'application/json' }), name + '.json');
+  toast(name + '.json');
+}
+function doCopy() {
+  if (!hasStrokes()) return;
+  var text = Studio.serializeSVG(buildExportSVG(false), { standard: true, meta: exportMeta() });
+  Studio.copySVG(text).then(function (result) { toast(Studio.copyResultMessage(result)); })
+    .catch(function () { toast('コピーできませんでした。「SVG」でファイルとして渡してください', { kind: 'error', sticky: true }); });
+}
+// Serendie Symbols outlined/file-download.svg（000_kit/symbols・MIT）
+var ICON_DOWNLOAD = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" clip-rule="evenodd" d="M9.50095 3.64935C9.66036 3.48994 9.87656 3.40039 10.102 3.40039H18.7484C19.2179 3.40039 19.5984 3.78095 19.5984 4.25039V19.7504C19.5984 20.2198 19.2179 20.6004 18.7484 20.6004H5.24844C4.77899 20.6004 4.39844 20.2198 4.39844 19.7504V9.10394C4.39844 8.87851 4.48799 8.66231 4.6474 8.5029L9.50095 3.64935ZM10.247 4.60039L5.59844 9.24892V19.4004H18.3984V4.60039H10.247ZM5.4962 9.35116L5.49592 9.35143L5.24844 9.10394L5.49592 9.35143C5.49602 9.35134 5.49611 9.35125 5.4962 9.35116ZM10.3492 4.49816C10.3493 4.49807 10.3494 4.49797 10.3495 4.49788L10.102 4.25039L10.3495 4.49788L10.3492 4.49816ZM11.3983 13.5522L9.60457 11.7584L8.75604 12.607L11.3967 15.2477C11.7287 15.5796 12.2669 15.5796 12.5988 15.2477L15.2391 12.6074L14.3906 11.7588L12.5983 13.5511L12.5979 9.00009L11.3979 9.00019L11.3983 13.5522Z" fill="currentColor"/></svg>';
+var bar = Studio.appBar('#bar', {
+  name: '筆で描く',
+  theme: false,   // ダーク切替は新規ツールに持たない（DESIGN.md §2・2026-10-04確定）
+  onCopy: doCopy, onSvg: doSvg,
+  copyLabel: 'コピー',
+  svgLabel: 'SVG', svgTitle: 'SVGを書き出し', svgAriaLabel: 'SVGを書き出し', svgIcon: ICON_DOWNLOAD,
+  extra: [{ id: 'json', label: 'JSON', onClick: doJSON, title: 'JSONを書き出し', icon: ICON_DOWNLOAD, ariaLabel: 'JSONを書き出し' }]
+});
+
+/* 上部バー共通操作（§0）。映像は、描いた過程全体を選んだ秒数に収めて 1 コマずつ描く（t=0 で空・最後で全部）。
+   再生は A/B ではなく、描いた順と時刻のままの再生（play オプション）。A/B は太さなどの設定を動かす時だけ。 */
+var sb = Studio.stageBar('#bar', {
+  onSize: function (w, h, key) { setFrame(w, h, key); render(); },
+  colors: [
+    { key: 'ink', label: '墨', value: colorState.ink },
+    { key: 'bg', label: '背景', value: colorState.bg }
+  ],
+  palettes: true,
+  onColorChange: function (key, v) { colorState[key] = v; render(); updateMakerUI(); pushHist(); },
+  getParams: function () { var s = settings(), p = {}; SETTING_KEYS.forEach(function (k) { p[k] = s[k]; }); return p; },
+  integerKeys: SETTING_KEYS,
+  apply: function (p) {
+    var ids = selIds();
+    SETTING_KEYS.forEach(function (k) {
+      if (p[k] == null) return;
+      if (ids.length) ids.forEach(function (id) { store[id].s[k] = p[k]; store[id].brush = BRUSH_CUSTOM; }); else { pen.v[k] = p[k]; pen.brush = BRUSH_CUSTOM; }
+    });
+    syncPanel(); paintArt();
+  },
+  play: togglePlayback,
+  frame: function (ctx) {
+    var list = order.map(function (id) { return store[id]; }), total = Brush.timeline(list).total;
+    var p = ctx.dur > 0 ? Math.max(0, Math.min(1, ctx.t / Math.max(0.01, ctx.dur - 2 / 30))) : 1;
+    return Studio.serializeSVG(buildExportSVG(true, p * total, settings(), ctx.params || null), { standard: true });
+  },
+  meta: exportMeta
+});
+(function () { var k = Object.keys(Studio.SIZES)[0], s = Studio.SIZES[k]; setFrame(s[0], s[1], k); })();   // 既定の大きさ（4:5）
+
+/* --- 書き出した SVG・JSON から戻す（§1）。線の点と時刻・設定・色・メモを一括で検証してから適用 --- */
+var restoreContract = {
+  tool: TOOL, toolVersion: TOOL_VERSION, paramsVersion: PARAMS_VERSION,
+  migrate: function (env) {   // 0.1.0・0.2.0・0.2.1 は線の点・設定の形が同じ（新しい項目は従来と同じ値で補う）（形の作り方だけが違う）ので、そのまま読める
+    if ((env.toolVersion === '0.1.0' || env.toolVersion === '0.2.0' || env.toolVersion === '0.2.1' || env.toolVersion === '0.3.0' || env.toolVersion === '0.4.0') && env.paramsVersion === 1) env.toolVersion = TOOL_VERSION;
+    return env;
+  },
+  validate: function (p, savedSeed) {
+    var v = Brush.validateSettings(p.settings);
+    if (v !== true) return v;
+    v = Brush.validateStrokes(p.strokes);
+    if (v !== true) return v;
+    for (var c of ['ink', 'bg']) if (typeof p[c] !== 'string' || !HEX.test(p[c])) return c + 'の色が不正です';
+    if (savedSeed !== p.settings.seed) return '種が設定と一致しません';
+    if (p.strokeBrushes !== undefined) {   // v0.4.0: 線ごとの筆。古い形式には無い
+      if (!Array.isArray(p.strokeBrushes) || p.strokeBrushes.length !== p.strokes.length) return '線ごとの筆の数が線の数と合いません';
+      for (var i = 0; i < p.strokeBrushes.length; i++) {
+        var r = p.strokeBrushes[i];
+        if (!r || typeof r !== 'object') return '線ごとの筆の形式が不正です';
+        v = Brush.validateSettings(Object.assign({}, p.settings, r.s));
+        if (v !== true) return '線ごとの筆: ' + v;
+      }
+    }
+    if (p.customBrushes !== undefined) {   // v0.5.0: 自分の筆の定義。無い古い形式はそのまま
+      if (!p.customBrushes || typeof p.customBrushes !== 'object' || Array.isArray(p.customBrushes) || Object.keys(p.customBrushes).length > 60) return '自分の筆の形式が不正です';
+      for (var bid in p.customBrushes) {
+        if (!p.customBrushes[bid] || p.customBrushes[bid].id !== bid) return '自分の筆の番号が合いません';
+        v = Brush.validateCustomBrush(p.customBrushes[bid]);
+        if (v !== true) return v;
+      }
+    }
+    return true;
+  }
+};
+function restoreSettings(env, fromAutosave) {
+  var next = Studio.prepareRestore(env, restoreContract);   // ここまでは状態を変更しない
+  clearTimeout(pushHist._t); hist.push(snapshot());
+  if (playing) sb.togglePlay();
+  var list = Brush.unpackStrokes(next.params.strokes);
+  var ns = Brush.norm(next.params.settings);
+  if (!(next.params.settings.bristles > 0)) ns.bristles = Brush.bandsOf(ns);   // 古い形式は太さに合わせた本数
+  var cbs = next.params.customBrushes || {};
+  Object.keys(cbs).forEach(function (bid) {   // ファイルにある自分の筆。保存済みの筆（unsaved の印が無い）は一覧にも足す
+    var d = JSON.parse(JSON.stringify(cbs[bid])), isDraft = !!d.unsaved; delete d.unsaved;
+    reg[bid] = d;
+    if (!isDraft && !fromAutosave && !inLib(bid)) { lib.push(d); }
+    else if (!isDraft && inLib(bid)) { lib = lib.map(function (b) { return b.id === bid ? d : b; }); }
+  });
+  if (!fromAutosave) saveLib();
+  function brushIdOf(b) { return Brush.brushValues(b) || defOf(b) ? b : BRUSH_CUSTOM; }
+  var fileBrush = brushIdOf(next.params.brush), sbs = next.params.strokeBrushes;
+  list.forEach(function (st, i) {   // 線に筆が無い古い形式は、全部の線に当時の筆（ファイルの設定）を当てる
+    var r = sbs && sbs[i], base = r ? Brush.norm(Object.assign({}, next.params.settings, r.s)) : ns;
+    if (r && !(r.s.bristles > 0)) base.bristles = Brush.bandsOf(base);
+    st.s = cloneV(base); st.brush = r ? brushIdOf(r.brush) : fileBrush; st.cb = defOf(st.brush);
+  });
+  order = list.map(function (st) { return addStrokeNoOrder(st); });
+  wiped = false;
+  pen = { brush: fileBrush, v: cloneV(ns), cb: defOf(fileBrush) };
+  draft = pen.cb && !inLib(pen.cb.id) ? pen.cb : null; mb.nameFor = null;
+  sel = {}; syncPanel();
+  seed = next.params.settings.seed; syncSeed();
+  colorState.ink = next.params.ink; colorState.bg = next.params.bg;
+  sb.colors.set('ink', colorState.ink); sb.colors.set('bg', colorState.bg);
+  bar.setMemo(next.memo || '');
+  var lastT = 0;
+  list.forEach(function (st) { var q = st.points[st.points.length - 1]; if (q && q.t > lastT) lastT = q.t; });
+  clockBase = lastT + 500 - performance.now();   // 続きを描く線の時刻が、読み込んだ線より後になるようにする
+  render(); commit();
+  return list.length;
+}
+function addStrokeNoOrder(st) { var id = nextId++; store[id] = st; return id; }
+Studio.onDropSVG(document.body, function (env, file, result) {
+  if (!env && result && result.status === 'missing' && file) { loadGraphicFile(file); return; }   // 出自の無い SVG は、筆にする図形として読む
+  if (!env) { toast(result ? result.message : 'このSVGには出自が入っていません', { kind: 'error', sticky: true }); return; }
+  try { restoreSettings(env); toast('設定と線を戻しました（' + (env.date || '日時不明') + '）'); }
+  catch (error) { toast(error.message, { kind: 'error', sticky: true }); }
+});
+
+/* --- ショートカット（§7・KEY-00。keydown は自前で書かない） --- */
+Studio.keys({
+  history: hist, apply: applyState,          // ⌘Z / ⇧⌘Z（線 1 本単位）
+  copy: doCopy,                              // ⌘C
+  pasteSVG: function (text) { loadGraphicText(text, '貼り付けた図形'); },   // ⌘V Illustrator などの SVG を筆にする図形として受ける
+  selectAll: selectAll, del: delSelected,    // ⌘A すべて選択 / Delete・Backspace で消す（⌘Z で戻せる）
+  outline: function () { drawing.classList.toggle('outline'); },   // ⌘Y アウトライン表示
+  toggleColorTarget: function () {           // X 墨→背景の順に編集対象を切り替え
+    var o = ['ink', 'bg'], i = o.indexOf(sb.colors.getTarget());
+    sb.colors.setTarget(o[(i + 1) % o.length]);
+  },
+  play: sb.togglePlay,                       // Space 再生/停止
+  escSteps: [                                // Esc（段階）: 色の小窓・ダイアログ → 書き出し設定 → 全部消すの確認
+    sb.closeDialog,
+    function () { if (!bar.el.classList.contains('opts-open')) return false; bar.el.classList.remove('opts-open'); return true; },
+    function () { if (!clearArmed) return false; disarmClear(); return true; },
+    function () { if (!selIds().length) return false; sel = {}; syncPanel(); paintArt(); return true; }
+  ]
+});
+
+/* --- 最初の形（INIT-01）: 版面中央に短辺の約 60% の閉じない一筆の円（円相）を青で 1 本。時刻つきなのでそのまま再生・映像を試せる --- */
+buildMaker();
+loadLib();
+(function () {
+  var raw = null, restored = false;
+  try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { raw = null; }
+  if (raw) {   // 前回の続き（自動保存）。読めなければ画面に知らせて、最初の形から始める
+    try { var n = restoreSettings(JSON.parse(raw), true); restored = true; toast('前回の続きを開きました（線 ' + n + '本）'); }
+    catch (error) { toast('前回の保存を読み込めませんでした: ' + error.message, { kind: 'error', sticky: true }); }
+  }
+  if (restored) return;
+  var r = WORLD_SIDE * 0.6 / 2;
+  var c0 = Brush.circleStroke(0, 0, r, { ms: 2400 }); c0.s = cloneV(pen.v); c0.brush = pen.brush; c0.cb = null;
+  addStroke(c0);
+  clockBase = 2400 + 800 - performance.now();   // 続きを描く線の時刻を、最初の円より後にする
+})();
+syncSeed();
+hist.push(snapshot());
+syncPanel();
+render();
+tabletInit();   // 指で触る端末の帯・パネルの「タッチ操作」群（tablet.js）。パソコンでは見えない
+</script>
+<script>
+/* studio-apps: オフライン用の登録。https か localhost の時だけ動く */
+(function(){
+  if(!('serviceWorker' in navigator)) return;
+  if(!(location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) return;
+  navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; })
+    .then(function(){
+      console.info('studio-apps: オフライン準備完了');
+      if(navigator.storage && navigator.storage.persist){
+        navigator.storage.persist().then(function(ok){ console.info('studio-apps: 永続化 ' + (ok ? '許可' : '未許可')); });
+      }
+    })
+    .catch(function(err){ console.info('studio-apps: オフライン準備に失敗', err); });
+})();
+</script>
+<style>
+/* 新しい版の帯（TAB-02・全アプリ共通。mobile:false の画面にも出る。値が無い画面でも読める色をフォールバックに持つ） */
+.sm-update{position:fixed;left:0;right:0;top:0;z-index:450;display:flex;align-items:center;gap:8px;box-sizing:border-box;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;color:var(--t-paper,#fff);background:var(--t-ink,#000);font:600 13px/1.4 var(--font,system-ui,sans-serif)}
+.sm-update-text{flex:1}
+.sm-update button{flex:none;min-width:72px;min-height:44px;padding:0 12px;border-radius:var(--t-radius,4px);font:600 13px/1.2 var(--font,system-ui,sans-serif);cursor:pointer;touch-action:manipulation}
+.sm-update .sm-update-go{color:var(--t-ink,#000);background:var(--t-paper,#fff);border:1px solid var(--t-paper,#fff)}
+.sm-update .sm-update-later{color:var(--t-paper,#fff);background:transparent;border:1px solid var(--t-paper,#fff)}
+</style>
+<script>
+/* studio-apps: 新しい版が届いたら、上端に「新しい版があります［更新］」の帯を出す（押すと読み直す）。
+   ホーム画面のアプリは開き直さずに戻ってくるので、前面に戻るたびに新版を確かめる。初回の取り込み（まだ管理されていない画面）では出さない */
+(function(){
+  if(!('serviceWorker' in navigator)) return;
+  function el(tag, cls, text){ var e = document.createElement(tag); e.className = cls; if(text) e.textContent = text; return e; }
+  function showUpdate(){
+    if(document.querySelector('.sm-update')) return;
+    var bar = el('div', 'sm-update'); bar.setAttribute('role', 'status');
+    var go = el('button', 'sm-update-go', '更新'); go.type = 'button'; go.setAttribute('aria-label', '新しい版に読み直す');
+    var later = el('button', 'sm-update-later', '閉じる'); later.type = 'button';
+    go.addEventListener('click', function(){ location.reload(); });
+    later.addEventListener('click', function(){ bar.remove(); });
+    bar.appendChild(el('span', 'sm-update-text', '新しい版があります')); bar.appendChild(go); bar.appendChild(later);
+    document.body.appendChild(bar);
+    try { window.dispatchEvent(new CustomEvent('studio-update-ready')); } catch(e) {}
+  }
+  var hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', function(){ if(hadController) showUpdate(); hadController = true; });
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState !== 'visible' || !navigator.serviceWorker.getRegistration) return;
+    navigator.serviceWorker.getRegistration().then(function(r){ if(r) return r.update(); }).catch(function(){});
+  });
+})();
+</script>
+</body>
+</html>
